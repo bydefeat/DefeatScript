@@ -48,7 +48,7 @@ export class Gateway {
     this.ws?.close(1000)
   }
 
-  private send(op: number, d: unknown): void {
+  send(op: number, d: unknown): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ op, d }))
   }
 

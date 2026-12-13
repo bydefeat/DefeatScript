@@ -45,6 +45,5 @@ export default defineModule({
       args: [arg.string()],
       run: (ctx, id) => discord(ctx).client.store.delete(KEY(id)),
     }),
-    defineFunction({ name: "$commandName", run: (ctx) => discord(ctx).command?.name ?? null }),
   ],
 })

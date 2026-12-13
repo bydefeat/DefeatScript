@@ -35,6 +35,7 @@ export function check(ast: Part[], registry: Registry, source: string, options: 
     specs.forEach((s, i) => {
       if (!s.isOptional) min = i + 1
     })
+    if (c.args === null && def.brackets === false) min = 0
     if (given.length < min) report(`${c.name} expects at least ${min} argument(s), got ${given.length}`, c)
     else if (given.length > max) report(`${c.name} expects at most ${max} argument(s), got ${given.length}`, c)
 
@@ -55,6 +56,11 @@ export function check(ast: Part[], registry: Registry, source: string, options: 
             ? text.trim() !== "" && !Number.isNaN(Number(text))
             : text === "true" || text === "false"
         if (!ok && !empty) report(`${c.name} expects a ${spec.kind} for argument ${i + 1}, got "${text}"`, c)
+      } else if (spec?.kind === "enum" && parts.every((p) => p.kind === "text")) {
+        const text = parts.map((p) => (p.kind === "text" ? p.value : "")).join("")
+        if (!(text === "" && spec.isOptional) && !matchEnum(spec.values ?? [], text)) {
+          report(`${c.name} expects one of ${(spec.values ?? []).join(", ")} for argument ${i + 1}, got "${text}"`, c)
+        }
       }
       visit(parts)
     })
@@ -88,4 +94,9 @@ function distance(a: string, b: string): number {
     prev = cur
   }
   return prev[b.length] as number
+}
+
+export const matchEnum = (values: readonly string[], text: string): string | undefined => {
+  const lower = text.toLowerCase()
+  return values.find((v) => v.toLowerCase() === lower)
 }

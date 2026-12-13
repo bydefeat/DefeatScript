@@ -10,6 +10,8 @@ export interface DiscordData {
   container: Container
   message?: APIMessage
   event?: unknown
+  old?: unknown
+  interaction?: unknown
   command?: Command
   args: string[]
 }
@@ -49,3 +51,6 @@ export const contextUser = (ctx: Ctx, fn: string, id?: string): string => {
   if (!user) throw new DefeatError(`${fn} needs a user, pass a user ID`)
   return user
 }
+
+export const auditReason = (reason: string | undefined) =>
+  reason ? { "X-Audit-Log-Reason": encodeURIComponent(reason) } : undefined

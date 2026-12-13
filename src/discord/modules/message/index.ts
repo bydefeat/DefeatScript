@@ -1,9 +1,6 @@
 import type { APIMessage } from "discord-api-types/v10"
 import { arg, defineFunction, defineModule } from "@/core"
-import { currentMessage, discord } from "@/discord/data"
-
-const field = (name: string, read: (m: APIMessage) => string | boolean | null | undefined) =>
-  defineFunction({ name, run: (ctx) => read(currentMessage(ctx, name)) ?? null })
+import { contextChannel, currentMessage, discord } from "@/discord/data"
 
 export default defineModule({
   name: "message",
@@ -17,15 +14,8 @@ export default defineModule({
         return end === undefined ? (args[index] ?? null) : args.slice(index, end).join(" ")
       },
     }),
-    defineFunction({ name: "$argCount", run: (ctx) => discord(ctx).args.length }),
-    field("$messageContent", (m) => m.content),
-    field("$messageID", (m) => m.id),
-    field("$channelID", (m) => m.channel_id),
-    field("$guildID", (m) => (m as APIMessage & { guild_id?: string }).guild_id),
-    field("$authorID", (m) => m.author.id),
-    field("$username", (m) => m.author.username),
-    field("$authorIsBot", (m) => m.author.bot === true),
-    defineFunction({ name: "$ping", run: (ctx) => discord(ctx).client.ping }),
+    defineFunction({ name: "$messageContent", run: (ctx) => currentMessage(ctx, "$messageContent").content }),
+    defineFunction({ name: "$messageID", run: (ctx) => currentMessage(ctx, "$messageID").id }),
     defineFunction({
       name: "$reply",
       run: (ctx) => {
@@ -33,27 +23,25 @@ export default defineModule({
       },
     }),
     defineFunction({
-      name: "$send",
-      args: [arg.string()],
-      run: async (ctx, content) => {
-        const { client } = discord(ctx)
-        const channel = currentMessage(ctx, "$send").channel_id
-        const sent = await client.rest.request<APIMessage>("POST", `/channels/${channel}/messages`, {
-          content,
-          allowed_mentions: { parse: ["users"] },
-        })
-        return sent.id
+      name: "$editMessage",
+      args: [arg.string(), arg.string(), arg.string().optional()],
+      run: async (ctx, messageId, content, channel) => {
+        await discord(ctx).client.rest.request<APIMessage>(
+          "PATCH",
+          `/channels/${contextChannel(ctx, "$editMessage", channel)}/messages/${messageId}`,
+          { content, allowed_mentions: { parse: ["users"] } },
+        )
       },
     }),
     defineFunction({
-      name: "$sendMessage",
-      args: [arg.string(), arg.string()],
-      run: async (ctx, channel, content) => {
-        const sent = await discord(ctx).client.rest.request<APIMessage>("POST", `/channels/${channel}/messages`, {
-          content,
-          allowed_mentions: { parse: ["users"] },
-        })
-        return sent.id
+      name: "$deleteMessage",
+      args: [arg.string().optional(), arg.string().optional()],
+      run: async (ctx, messageId, channel) => {
+        const { message, client } = discord(ctx)
+        await client.rest.request(
+          "DELETE",
+          `/channels/${contextChannel(ctx, "$deleteMessage", channel)}/messages/${messageId || message?.id}`,
+        )
       },
     }),
   ],

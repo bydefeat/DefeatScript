@@ -8,6 +8,15 @@ const text = (name: string, fn: (s: string) => string) =>
 export default defineModule({
   name: "string",
   functions: [
+    defineFunction({
+      name: "$argCount",
+      brackets: false,
+      args: [arg.string()],
+      run: (ctx, text) =>
+        text === undefined
+          ? ((ctx.data as { args?: string[] }).args?.length ?? 0)
+          : text.split(/\s+/).filter(Boolean).length,
+    }),
     text("$toUpperCase", (s) => s.toUpperCase()),
     text("$toLowerCase", (s) => s.toLowerCase()),
     text("$toTitleCase", (s) => s.replace(/\p{L}+/gu, (w) => w[0]?.toUpperCase() + w.slice(1).toLowerCase())),

@@ -1,4 +1,4 @@
-import { type CheckOptions, check } from "@/core/check"
+import { type CheckOptions, check, matchEnum } from "@/core/check"
 import type { Arg, Registry } from "@/core/define"
 import { type Compiled, type Ctx, type MaybePromise, type Program, type Result, Signal, then } from "@/core/runtime/run"
 import { looseEquals, stringify, truthy, type Value } from "@/core/runtime/value"
@@ -127,12 +127,21 @@ class Codegen {
       return () => value
     }
     const code = this.parts(parts)
-    const kind = spec.kind
-    return (ctx) => then(code(ctx), (v) => (v instanceof Signal ? v : this.coerce(kind, v, call, index)))
+    return (ctx) => then(code(ctx), (v) => (v instanceof Signal ? v : this.coerce(spec, v, call, index)))
   }
 
-  private coerce(kind: Arg["kind"], v: Value, call: Call, index: number): Value {
+  private coerce(spec: Arg, v: Value, call: Call, index: number): Value {
+    const kind = spec.kind
     if (kind === "any") return v
+    if (kind === "enum") {
+      const found = matchEnum(spec.values ?? [], stringify(v))
+      if (found !== undefined) return found
+      throw new DefeatError(
+        `${call.name} expects one of ${(spec.values ?? []).join(", ")} for argument ${index + 1}, got "${stringify(v)}"`,
+        call.span,
+        this.source,
+      )
+    }
     if (kind === "string") return stringify(v)
     if (kind === "array") {
       if (Array.isArray(v)) return v

@@ -1,19 +1,57 @@
 import type { AllowedMentionsTypes, APIEmbed, RESTPostAPIChannelMessageJSONBody } from "discord-api-types/v10"
 
+export interface FileUpload {
+  name: string
+  data: Uint8Array | string
+  description?: string
+}
+
 export class Container {
   content = ""
-  embed: APIEmbed = {}
+  embeds: APIEmbed[] = []
+  components: unknown[] = []
+  files: FileUpload[] = []
+  flags = 0
   reply = false
+  replyPing = false
+  replyTo?: string
   channel?: string
+  allowedMentions: { parse: AllowedMentionsTypes[]; users?: string[]; roles?: string[] } = {
+    parse: ["users" as AllowedMentionsTypes.User],
+  }
+  extra: Record<string, unknown> = {}
 
-  payload(replyTo?: string): RESTPostAPIChannelMessageJSONBody | null {
-    const embeds = Object.keys(this.embed).length ? [this.embed] : []
-    if (!this.content.trim() && embeds.length === 0) return null
+  embed(index = 0): APIEmbed {
+    while (this.embeds.length <= index) this.embeds.push({})
+    return this.embeds[index] as APIEmbed
+  }
+
+  isEmpty(): boolean {
+    const embeds = this.embeds.filter((e) => Object.keys(e).length)
+    return (
+      !this.content.trim() &&
+      embeds.length === 0 &&
+      this.components.length === 0 &&
+      this.files.length === 0 &&
+      !this.extra.poll &&
+      !this.extra.sticker_ids
+    )
+  }
+
+  payload(replyTo?: string): (RESTPostAPIChannelMessageJSONBody & Record<string, unknown>) | null {
+    if (this.isEmpty()) return null
+    const target = this.replyTo ?? (this.reply ? replyTo : undefined)
     return {
       content: this.content,
-      embeds,
-      allowed_mentions: { parse: ["users" as AllowedMentionsTypes.User], replied_user: false },
-      ...(this.reply && replyTo ? { message_reference: { message_id: replyTo, fail_if_not_exists: false } } : {}),
+      embeds: this.embeds.filter((e) => Object.keys(e).length),
+      components: this.components as RESTPostAPIChannelMessageJSONBody["components"],
+      ...(this.flags ? { flags: this.flags } : {}),
+      ...(this.files.length
+        ? { attachments: this.files.map((f, id) => ({ id, filename: f.name, description: f.description })) }
+        : {}),
+      allowed_mentions: { ...this.allowedMentions, replied_user: this.replyPing },
+      ...(target ? { message_reference: { message_id: target, fail_if_not_exists: false } } : {}),
+      ...this.extra,
     }
   }
 }

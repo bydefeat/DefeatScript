@@ -14,6 +14,7 @@ import { Container } from "@/discord/container"
 import type { DiscordData } from "@/discord/data"
 import { type EventName, eventByDispatch, events, Intents } from "@/discord/events"
 import { Gateway } from "@/discord/gateway"
+import { handleInteraction, syncCommands } from "@/discord/interactions"
 import { builtinModules } from "@/discord/modules"
 import { Rest } from "@/discord/rest"
 import { memoryStore, type Store } from "@/store"
@@ -39,7 +40,7 @@ export class DefeatClient {
   readonly cache = new Cache()
   readonly commands: CompiledCommand[] = []
   user?: APIUser
-  private readonly options: ClientOptions
+  readonly options: ClientOptions
   private gateway?: Gateway
 
   constructor(options: ClientOptions) {
@@ -87,13 +88,17 @@ export class DefeatClient {
           if (event === "READY") {
             this.user = (data as GatewayReadyDispatchData).user
             ready = true
-            resolve()
+            syncCommands(this).then(resolve, reject)
           }
           this.dispatch(event, data)
         },
       })
       this.gateway.connect()
     })
+  }
+
+  gatewaySend(op: number, d: unknown): void {
+    this.gateway?.send(op, d)
   }
 
   destroy(): void {
@@ -143,6 +148,7 @@ export class DefeatClient {
       this.onMessage(data as APIMessage)
       return
     }
+    if (name === "interactionCreate") handleInteraction(this, data)
     const message = name === "messageUpdate" && (data as APIMessage).author ? (data as APIMessage) : undefined
     this.runAll(name, { args: [], event: data, message })
   }
@@ -161,11 +167,11 @@ export class DefeatClient {
     }
   }
 
-  private runAll(type: EventName, data: Pick<DiscordData, "args" | "message" | "event">): void {
+  private runAll(type: EventName, data: Omit<DiscordData, "client" | "container">): void {
     for (const c of this.commands) if (c.type === type) this.execute(c, data)
   }
 
-  private async execute(c: CompiledCommand, data: Pick<DiscordData, "args" | "message" | "event">): Promise<void> {
+  async execute(c: CompiledCommand, data: Omit<DiscordData, "client" | "container">): Promise<void> {
     const container = new Container()
     try {
       const output = await run(c.program, {
@@ -175,7 +181,7 @@ export class DefeatClient {
       if (output === null || !channel) return
       container.content = output
       const payload = container.payload(channel === data.message?.channel_id ? data.message.id : undefined)
-      if (payload) await this.rest.request("POST", `/channels/${channel}/messages`, payload)
+      if (payload) await this.rest.request("POST", `/channels/${channel}/messages`, payload, undefined, container.files)
     } catch (e) {
       this.report(e)
     }

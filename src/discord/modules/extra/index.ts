@@ -1,0 +1,110 @@
+import type { APIChannel, APIMessage } from "discord-api-types/v10"
+import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
+import { auditReason, contextChannel, contextGuild, contextUser, currentMessage, discord } from "@/discord/data"
+import { CDN, memberView, plain, snowflakeTime, userView } from "@/discord/views"
+
+const entity = (name: string, load: (ctx: Ctx, id: string | undefined) => unknown) =>
+  defineFunction({
+    name,
+    args: [arg.string().optional()],
+    run: async (ctx, id) => plain(await load(ctx, id || undefined)),
+  })
+
+export default defineModule({
+  name: "extra",
+  functions: [
+    defineFunction({ name: "$event", run: (ctx) => plain(discord(ctx).event ?? null) }),
+    defineFunction({ name: "$messageData", run: (ctx) => plain(currentMessage(ctx, "$messageData")) }),
+    defineFunction({ name: "$authorIsBot", run: (ctx) => currentMessage(ctx, "$authorIsBot").author.bot === true }),
+    entity("$user", async (ctx, id) => userView(await discord(ctx).client.fetchUser(contextUser(ctx, "$user", id)))),
+    entity("$guild", async (ctx, id) => {
+      const guild = await discord(ctx).client.fetchGuild(contextGuild(ctx, "$guild", id))
+      return {
+        ...guild,
+        iconURL: guild.icon ? `${CDN}/icons/${guild.id}/${guild.icon}.png?size=1024` : null,
+        createdAt: snowflakeTime(guild.id),
+        memberCount: guild.member_count ?? guild.approximate_member_count ?? null,
+      }
+    }),
+    entity("$channel", async (ctx, id) => {
+      const channel = await discord(ctx).client.fetchChannel(contextChannel(ctx, "$channel", id))
+      return { ...channel, mention: `<#${channel.id}>`, createdAt: snowflakeTime(channel.id) }
+    }),
+    defineFunction({
+      name: "$member",
+      args: [arg.string().optional(), arg.string().optional()],
+      run: async (ctx, userId, guildId) => {
+        const guild = contextGuild(ctx, "$member", guildId)
+        const user = contextUser(ctx, "$member", userId)
+        return memberView(await discord(ctx).client.fetchMember(guild, user), guild)
+      },
+    }),
+    defineFunction({
+      name: "$role",
+      args: [arg.string(), arg.string().optional()],
+      run: async (ctx, roleId, guildId) => {
+        const guild = await discord(ctx).client.fetchGuild(contextGuild(ctx, "$role", guildId))
+        const role = guild.roles.find((r) => r.id === roleId || r.name === roleId)
+        if (!role) throw new DefeatError(`Role "${roleId}" not found`)
+        return plain({ ...role, mention: `<@&${role.id}>`, hexColor: `#${role.color.toString(16).padStart(6, "0")}` })
+      },
+    }),
+    defineFunction({ name: "$clientID", run: (ctx) => discord(ctx).client.user?.id ?? null }),
+    defineFunction({
+      name: "$useChannel",
+      args: [arg.string()],
+      run: (ctx, id) => {
+        discord(ctx).container.channel = id
+      },
+    }),
+    defineFunction({
+      name: "$send",
+      args: [arg.string()],
+      run: async (ctx, content) => {
+        const sent = await discord(ctx).client.rest.request<APIMessage>(
+          "POST",
+          `/channels/${contextChannel(ctx, "$send")}/messages`,
+          { content, allowed_mentions: { parse: ["users"] } },
+        )
+        return sent.id
+      },
+    }),
+    defineFunction({
+      name: "$react",
+      args: [arg.string().rest()],
+      run: async (ctx, emojis) => {
+        const { message, client } = discord(ctx)
+        const channel = contextChannel(ctx, "$react")
+        for (const emoji of emojis) {
+          const e = encodeURIComponent(emoji.replace(/^<a?:/, "").replace(/>$/, ""))
+          await client.rest.request("PUT", `/channels/${channel}/messages/${message?.id}/reactions/${e}/@me`)
+        }
+      },
+    }),
+    defineFunction({
+      name: "$dm",
+      args: [arg.string(), arg.string()],
+      run: async (ctx, user, content) => {
+        const { client } = discord(ctx)
+        const channel = await client.rest.request<APIChannel>("POST", "/users/@me/channels", { recipient_id: user })
+        const sent = await client.rest.request<APIMessage>("POST", `/channels/${channel.id}/messages`, {
+          content,
+          allowed_mentions: { parse: ["users"] },
+        })
+        return sent.id
+      },
+    }),
+    defineFunction({
+      name: "$removeRole",
+      args: [arg.string(), arg.string(), arg.string().optional()],
+      run: async (ctx, user, role, reason) => {
+        await discord(ctx).client.rest.request(
+          "DELETE",
+          `/guilds/${contextGuild(ctx, "$removeRole")}/members/${user}/roles/${role}`,
+          undefined,
+          auditReason(reason),
+        )
+      },
+    }),
+  ],
+})

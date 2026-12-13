@@ -2,7 +2,7 @@ import type { Ctx, MaybePromise, Result, Signal } from "@/core/runtime/run"
 import type { Value } from "@/core/runtime/value"
 import { DefeatError } from "@/core/syntax/ast"
 
-export type ArgKind = "string" | "number" | "bool" | "any" | "array" | "expr" | "lazy" | "lazyExpr"
+export type ArgKind = "string" | "number" | "bool" | "any" | "array" | "expr" | "lazy" | "lazyExpr" | "enum"
 
 export type Lazy = () => MaybePromise<Result>
 export type LazyExpr = () => MaybePromise<boolean | Signal>
@@ -16,29 +16,33 @@ interface KindType {
   expr: boolean
   lazy: Lazy
   lazyExpr: LazyExpr
+  enum: string
 }
 
 export class Arg<K extends ArgKind = ArgKind, O extends boolean = boolean, R extends boolean = boolean> {
   readonly kind: K
   readonly isOptional: O
   readonly isRest: R
+  readonly values: readonly string[] | undefined
 
-  constructor(kind: K, isOptional: O, isRest: R) {
+  constructor(kind: K, isOptional: O, isRest: R, values?: readonly string[]) {
     this.kind = kind
     this.isOptional = isOptional
     this.isRest = isRest
+    this.values = values
   }
 
   optional(): Arg<K, true, R> {
-    return new Arg(this.kind, true, this.isRest)
+    return new Arg(this.kind, true, this.isRest, this.values)
   }
 
   rest(): Arg<K, O, true> {
-    return new Arg(this.kind, this.isOptional, true)
+    return new Arg(this.kind, this.isOptional, true, this.values)
   }
 }
 
-const make = <K extends ArgKind>(kind: K) => new Arg<K, false, false>(kind, false, false)
+const make = <K extends ArgKind>(kind: K, values?: readonly string[]) =>
+  new Arg<K, false, false>(kind, false, false, values)
 
 export const arg = {
   string: () => make("string"),
@@ -49,6 +53,7 @@ export const arg = {
   expr: () => make("expr"),
   lazy: () => make("lazy"),
   lazyExpr: () => make("lazyExpr"),
+  enum: (values: readonly string[]) => make("enum", values),
 }
 
 type ArgValue<A> =
@@ -69,6 +74,7 @@ export interface FunctionSpec<A extends readonly Arg[]> {
   description?: string
   tier?: Tier
   ignoreArgs?: boolean
+  brackets?: boolean
   args?: A
   run(ctx: Ctx, ...args: ArgValues<A>): MaybePromise<Result | undefined | void>
 }
@@ -78,6 +84,7 @@ export interface FunctionDef {
   description?: string
   tier?: Tier
   ignoreArgs?: boolean
+  brackets?: boolean
   args?: readonly Arg[]
   run(ctx: Ctx, ...args: unknown[]): MaybePromise<Result | undefined | void>
 }
@@ -87,10 +94,7 @@ export function defineFunction<const A extends readonly Arg[] = []>(spec: Functi
   const args = spec.args ?? []
   args.forEach((a, i) => {
     if (a.isRest && i !== args.length - 1) throw new DefeatError(`${spec.name}: only the last argument can be rest`)
-    const prev = args[i - 1]
-    if (prev?.isOptional && !a.isOptional && !a.isRest) {
-      throw new DefeatError(`${spec.name}: a required argument cannot follow an optional one`)
-    }
+    if (a.kind === "enum" && !a.values?.length) throw new DefeatError(`${spec.name}: enum argument needs values`)
   })
   return spec as FunctionDef
 }

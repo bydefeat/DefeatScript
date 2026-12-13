@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { arg, check, compile, DefeatError, defineFunction, parse, Registry } from "@/core"
+import { arg, check, compile, DefeatError, defineFunction, parse, Registry, run } from "@/core"
 import { registry } from "@/test/fixtures"
 
 const errorsOf = (source: string, allowUnsafe = false) =>
@@ -61,9 +61,23 @@ describe("defineFunction and Registry", () => {
     expect(() => defineFunction({ name: "$a", args: [arg.string().rest(), arg.string()], run: () => null })).toThrow(
       "only the last argument can be rest",
     )
-    expect(() =>
-      defineFunction({ name: "$a", args: [arg.string().optional(), arg.string()], run: () => null }),
-    ).toThrow("a required argument cannot follow an optional one")
+    expect(() => defineFunction({ name: "$a", args: [arg.enum([])], run: () => null })).toThrow("needs values")
+  })
+
+  test("enum arguments match case-insensitively and are checked at compile time", () => {
+    const pick = defineFunction({ name: "$pick", args: [arg.enum(["Red", "Blue"])], run: (_c, v) => v })
+    const reg = new Registry(pick, defineFunction({ name: "$text", args: [arg.string()], run: (_c, v) => v }))
+    expect(run(compile("$pick[red]", reg))).toBe("Red")
+    expect(() => compile("$pick[green]", reg)).toThrow("$pick expects one of Red, Blue for argument 1")
+    expect(() => run(compile("$pick[$text[green]]", reg))).toThrow("expects one of Red, Blue")
+  })
+
+  test("brackets: false allows calling without brackets even with required args", () => {
+    const f = defineFunction({ name: "$f", brackets: false, args: [arg.string()], run: (_c, v) => v ?? "ctx" })
+    const reg = new Registry(f)
+    expect(run(compile("$f", reg))).toBe("ctx")
+    expect(run(compile("$f[x]", reg))).toBe("x")
+    expect(() => compile("$f[]", reg)).toThrow("expects at least 1")
   })
 
   test("duplicate names are an error", () => {

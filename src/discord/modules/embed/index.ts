@@ -1,13 +1,14 @@
 import type { APIEmbed } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
 import { discord } from "@/discord/data"
+import { parseColor } from "@/discord/views"
 
-const embed = (ctx: Ctx): APIEmbed => discord(ctx).container.embed
+const embed = (ctx: Ctx): APIEmbed => discord(ctx).container.embed()
 
-const parseColor = (text: string): number => {
-  const hex = text.replace(/^#/, "")
-  if (!/^[0-9a-f]{6}$/i.test(hex)) throw new DefeatError(`Invalid color "${text}", use a hex color like #5865F2`)
-  return Number.parseInt(hex, 16)
+const color = (text: string): number => {
+  const c = parseColor(text)
+  if (c === undefined) throw new DefeatError(`Invalid color "${text}", use a hex color like #5865F2`)
+  return c
 }
 
 const setter = (name: string, apply: (e: APIEmbed, value: string) => void) =>
@@ -29,7 +30,7 @@ export default defineModule({
       e.description = v
     }),
     setter("$color", (e, v) => {
-      e.color = parseColor(v)
+      e.color = color(v)
     }),
     setter("$image", (e, v) => {
       e.image = { url: v }

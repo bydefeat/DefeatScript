@@ -1,3 +1,5 @@
+import type { FileUpload } from "@/discord/container"
+
 export class DiscordAPIError extends Error {
   readonly status: number
   readonly code: number | undefined
@@ -32,12 +34,18 @@ export class Rest {
     this.api = api
   }
 
-  request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
+  request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers?: Record<string, string>,
+    files?: FileUpload[],
+  ): Promise<T> {
     const key = routeKey(method, path)
     const previous = this.queues.get(key) ?? Promise.resolve()
     const next = previous.then(
-      () => this.send<T>(key, method, path, body, headers, 0),
-      () => this.send<T>(key, method, path, body, headers, 0),
+      () => this.send<T>(key, method, path, body, headers, files, 0),
+      () => this.send<T>(key, method, path, body, headers, files, 0),
     )
     this.queues.set(key, next)
     const cleanup = () => {
@@ -53,21 +61,31 @@ export class Rest {
     path: string,
     body: unknown,
     headers: Record<string, string> | undefined,
+    files: FileUpload[] | undefined,
     attempt: number,
   ): Promise<T> {
     const bucket = this.buckets.get(key)
     const waitUntil = Math.max(this.globalUntil, bucket && bucket.remaining <= 0 ? bucket.resetAt : 0)
     if (waitUntil > Date.now()) await sleep(waitUntil - Date.now())
 
+    let payload: string | FormData | undefined = body === undefined ? undefined : JSON.stringify(body)
+    if (files?.length) {
+      const form = new FormData()
+      if (payload !== undefined) form.append("payload_json", payload)
+      files.forEach((f, i) => {
+        form.append(`files[${i}]`, new Blob([f.data as BlobPart]), f.name)
+      })
+      payload = form
+    }
     const res = await fetch(this.api + path, {
       method,
       headers: {
         Authorization: `Bot ${this.token}`,
         "User-Agent": "DiscordBot (https://github.com/bydefeat/DefeatScript, 0.0.0)",
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(typeof payload === "string" ? { "Content-Type": "application/json" } : {}),
         ...headers,
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: payload,
     })
 
     const remaining = res.headers.get("x-ratelimit-remaining")
@@ -82,7 +100,7 @@ export class Rest {
       if (data.global) this.globalUntil = Date.now() + ms
       if (attempt >= 3) throw new DiscordAPIError(429, "Too many requests")
       await sleep(ms)
-      return this.send(key, method, path, body, headers, attempt + 1)
+      return this.send(key, method, path, body, headers, files, attempt + 1)
     }
 
     if (!res.ok) {
