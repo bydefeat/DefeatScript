@@ -1,3 +1,90 @@
-import { defineModule } from "@/core"
+import type { APIChannel, APIGuildMember } from "discord-api-types/v10"
+import {
+  arg,
+  type Ctx,
+  DefeatError,
+  defineFunction,
+  defineModule,
+  type Lazy,
+  type MaybePromise,
+  type Result,
+  Signal,
+  stringify,
+  then,
+} from "@/core"
+import { contextChannel, contextUser, discord } from "@/discord/data"
 
-export default defineModule({ name: "limiter", functions: [] })
+const fail = (code: Lazy | undefined): MaybePromise<Result> =>
+  code ? then(code(), (r) => (r instanceof Signal ? r : new Signal("return", stringify(r)))) : new Signal("stop")
+
+const source = (ctx: Ctx) => {
+  const { message, event } = discord(ctx)
+  return (message ?? event) as { guild_id?: string; member?: Partial<APIGuildMember> } | undefined
+}
+
+const only = (name: string, allowed: (ctx: Ctx, ids: string[], guild: string) => MaybePromise<boolean>) =>
+  defineFunction({
+    name,
+    args: [arg.lazy(), arg.string().rest()],
+    run: async (ctx, code, ids) => {
+      const guild = source(ctx)?.guild_id
+      return guild && (await allowed(ctx, ids, guild)) ? undefined : fail(code)
+    },
+  })
+
+export default defineModule({
+  name: "limiter",
+  functions: [
+    defineFunction({
+      name: "$onlyForUsers",
+      args: [arg.lazy(), arg.string().rest()],
+      run: (ctx, code, ids) => {
+        let user: string | undefined
+        try {
+          user = contextUser(ctx, "$onlyForUsers")
+        } catch {}
+        return user && ids.includes(user) ? undefined : fail(code)
+      },
+    }),
+    only("$onlyForGuilds", (_ctx, ids, guild) => ids.includes(guild)),
+    only("$onlyForChannels", (ctx, ids) => ids.includes(contextChannel(ctx, "$onlyForChannels"))),
+    only("$onlyForCategories", async (ctx, ids) => {
+      const channel: APIChannel = await discord(ctx).client.fetchChannel(contextChannel(ctx, "$onlyForCategories"))
+      const parent = "parent_id" in channel ? channel.parent_id : undefined
+      return !!parent && ids.includes(parent)
+    }),
+    only("$onlyForRoles", async (ctx, ids, guild) => {
+      const roles =
+        source(ctx)?.member?.roles ??
+        (await discord(ctx).client.fetchMember(guild, contextUser(ctx, "$onlyForRoles"))).roles
+      return ids.some((id) => roles.includes(id))
+    }),
+    defineFunction({
+      name: "$onlyIf",
+      args: [arg.expr(), arg.lazy().optional()],
+      run: (_ctx, ok, code) => (ok ? undefined : fail(code)),
+    }),
+    defineFunction({
+      name: "$callFunction",
+      args: [arg.string(), arg.string().rest().optional()],
+      run: (ctx, name, values) => {
+        const { client } = discord(ctx)
+        const fn = client.registry.get(name.startsWith("$") ? name : `$${name}`)
+        if (!fn) throw new DefeatError(`$callFunction: unknown function "${name}"`)
+        if (fn.tier === "unsafe" && !client.options.allowUnsafe)
+          throw new DefeatError(`$callFunction: ${fn.name} is unsafe and disabled (enable allowUnsafe to use it)`)
+        const convert = (kind: string, v: string | undefined) =>
+          v === undefined ? v : kind === "number" ? Number(v) : kind === "bool" ? v === "true" : v
+        const args = (fn.args ?? []).map((spec, i) => {
+          if (spec.isRest) return values.slice(i).map((v) => convert(spec.kind, v))
+          const v = convert(spec.kind, values[i])
+          if (spec.kind === "lazy") return () => v ?? ""
+          const truth = (v ?? "") !== "" && v !== "false"
+          if (spec.kind === "lazyExpr") return () => truth
+          return spec.kind === "expr" ? truth : v
+        })
+        return fn.run(ctx, ...args)
+      },
+    }),
+  ],
+})

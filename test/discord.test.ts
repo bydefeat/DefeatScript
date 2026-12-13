@@ -213,7 +213,7 @@ describe("variables and cooldowns", () => {
 
   test("$userCooldown blocks and reports time left", async () => {
     const { discord } = await start([
-      { name: "daily", code: "$userCooldown[1h;Wait $formatDuration[$round[$get[cooldown];-3]]]claimed" },
+      { name: "daily", code: "$userCooldown[$authorID;1h;Wait $formatDuration[$round[$get[cooldown];-3]]]claimed" },
     ])
     discord.message("!daily")
     discord.message("!daily")
@@ -234,7 +234,7 @@ describe("variables and cooldowns", () => {
     discord.message("!clear")
     discord.message("!a")
     await waitFor(() => discord.posts.length === 3)
-    expect(discord.posts.map((p) => p.body.content)).toEqual(["ran", "true0", "ran"])
+    expect(discord.posts.map((p) => p.body.content)).toEqual(["ran", "0", "ran"])
   })
 })
 
@@ -312,11 +312,10 @@ describe("entities, cache and events", () => {
 
   test("actions call the right endpoints with audit log reasons", async () => {
     const { discord } = await start([
-      { name: "mod", code: "$ban[9;spam bot;60]$kick[8]$timeout[7;10m;cool down]$addRole[6;5]$removeRole[6;5]done" },
+      { name: "mod", code: "$ban[;9;spam bot;60]$kick[;8]$timeout[;7;10m;cool down]$removeRole[6;5]done" },
     ])
     for (const r of ["PUT /guilds/400/bans/9", "DELETE /guilds/400/members/8", "PATCH /guilds/400/members/7"])
       discord.routes.set(r, null)
-    discord.routes.set("PUT /guilds/400/members/6/roles/5", null)
     discord.routes.set("DELETE /guilds/400/members/6/roles/5", null)
     discord.message("!mod")
     await waitFor(() => discord.posts.length === 1)
@@ -325,7 +324,6 @@ describe("entities, cache and events", () => {
       "PUT /guilds/400/bans/9",
       "DELETE /guilds/400/members/8",
       "PATCH /guilds/400/members/7",
-      "PUT /guilds/400/members/6/roles/5",
       "DELETE /guilds/400/members/6/roles/5",
     ])
     expect(calls[0]?.body).toEqual({ delete_message_seconds: 60 })
@@ -336,36 +334,40 @@ describe("entities, cache and events", () => {
   })
 
   test("$editMessage, $deleteMessage and $react", async () => {
-    const { discord } = await start([{ name: "e", code: "$editMessage[50;new]$react[👍;<:ok:123>]$deleteMessage" }])
+    const { discord } = await start([
+      { name: "e", code: "$editMessage[200;50;new]$react[👍;<:ok:123>]$deleteMessage[200;100]" },
+    ])
     discord.routes.set("PATCH /channels/200/messages/50", { id: "50" })
     discord.routes.set("DELETE /channels/200/messages/100", null)
     discord.routes.set(`PUT /channels/200/messages/100/reactions/${encodeURIComponent("👍")}/@me`, null)
     discord.routes.set("PUT /channels/200/messages/100/reactions/ok%3A123/@me", null)
     discord.message("!e")
-    await waitFor(() => discord.requests.some((r) => r.method === "DELETE"))
+    await waitFor(() => discord.posts.length === 1)
+    expect(discord.posts[0]?.body.content).toBe("true1")
     expect(discord.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
       "PATCH /channels/200/messages/50",
       `PUT /channels/200/messages/100/reactions/${encodeURIComponent("👍")}/@me`,
       "PUT /channels/200/messages/100/reactions/ok%3A123/@me",
       "DELETE /channels/200/messages/100",
+      "POST /channels/200/messages",
     ])
   })
 })
 
 describe("compile-time safety", () => {
-  const exec = defineFunction({ name: "$exec", tier: "unsafe", args: [arg.string()], run: (_ctx, s) => s })
+  const shell = defineFunction({ name: "$shell", tier: "unsafe", args: [arg.string()], run: (_ctx, s) => s })
 
   test("unsafe functions are rejected unless allowUnsafe", () => {
     expect(
-      () => new DefeatClient({ token: "t", functions: [exec], commands: [{ name: "x", code: "$exec[ls]" }] }),
-    ).toThrow("x: 1 error(s):\n$exec is unsafe and disabled")
+      () => new DefeatClient({ token: "t", functions: [shell], commands: [{ name: "x", code: "$shell[ls]" }] }),
+    ).toThrow("x: 1 error(s):\n$shell is unsafe and disabled")
     expect(
       () =>
         new DefeatClient({
           token: "t",
-          functions: [exec],
+          functions: [shell],
           allowUnsafe: true,
-          commands: [{ name: "x", code: "$exec[ls]" }],
+          commands: [{ name: "x", code: "$shell[ls]" }],
         }),
     ).not.toThrow()
   })

@@ -9,6 +9,14 @@ export class Scope {
     this.parent = parent
   }
 
+  snapshot(): Scope {
+    const copy = new Scope()
+    const chain: Scope[] = []
+    for (let s: Scope | undefined = this; s; s = s.parent) chain.unshift(s)
+    for (const s of chain) for (const [k, v] of s.vars) copy.vars.set(k, v)
+    return copy
+  }
+
   get(name: string): Value | undefined {
     for (let s: Scope | undefined = this; s; s = s.parent) {
       if (s.vars.has(name)) return s.vars.get(name)

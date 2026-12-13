@@ -127,6 +127,19 @@ export class Cache {
       case "USER_UPDATE":
         this.users.set(d.id, d as unknown as APIUser)
         return
+      case "PRESENCE_UPDATE":
+      case "VOICE_STATE_UPDATE": {
+        const guild = this.guilds.get(d.guild_id as string) as unknown as
+          | Record<string, Record<string, unknown>[] | undefined>
+          | undefined
+        if (!guild) return
+        const presence = event === "PRESENCE_UPDATE"
+        const key = presence ? "presences" : "voice_states"
+        const id = presence ? (d.user as Id).id : (d.user_id as string)
+        const rest = (guild[key] ?? []).filter((x) => (presence ? (x.user as Id).id : x.user_id) !== id)
+        guild[key] = presence || d.channel_id ? [...rest, d] : rest
+        return
+      }
       case "GUILD_EMOJIS_UPDATE":
       case "GUILD_STICKERS_UPDATE": {
         const guild = this.guilds.get(d.guild_id as string) as unknown as Record<string, unknown> | undefined

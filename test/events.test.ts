@@ -101,7 +101,8 @@ describe("lifecycle events", () => {
       functions: [record],
     })
     discord.message("!bad")
-    await waitFor(() => seen.length === 1)
-    expect(String((seen[0]?.event as { message: string }).message)).toContain("Invalid JSON")
+    const message = () => seen.find((s) => s.type === "error")?.event as { message: string } | undefined
+    await waitFor(() => message() !== undefined)
+    expect(String(message()?.message)).toContain("Invalid JSON")
   })
 })

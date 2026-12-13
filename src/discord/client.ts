@@ -14,7 +14,7 @@ import { Container } from "@/discord/container"
 import type { DiscordData } from "@/discord/data"
 import { type EventName, eventByDispatch, events, Intents } from "@/discord/events"
 import { Gateway } from "@/discord/gateway"
-import { handleInteraction, syncCommands } from "@/discord/interactions"
+import { handleInteraction, notify, syncCommands } from "@/discord/interactions"
 import { builtinModules } from "@/discord/modules"
 import { Rest } from "@/discord/rest"
 import { memoryStore, type Store } from "@/store"
@@ -30,6 +30,7 @@ export interface ClientOptions {
   api?: string
   reconnectDelay?: number
   store?: Store
+  applicationCommands?: string
   onError?: (error: unknown) => void
 }
 
@@ -40,6 +41,7 @@ export class DefeatClient {
   readonly cache = new Cache()
   readonly commands: CompiledCommand[] = []
   user?: APIUser
+  readyAt?: number
   readonly options: ClientOptions
   private gateway?: Gateway
 
@@ -84,10 +86,12 @@ export class DefeatClient {
         url,
         reconnectDelay: this.options.reconnectDelay,
         onError: (error) => (ready ? this.report(error) : reject(error)),
-        onLifecycle: (event, data) => this.runAll(event, { args: [], event: data }),
+        onLifecycle: (event, data) =>
+          this.runAll(event, { args: [], event: data, extras: event === "debug" ? data : undefined }),
         onDispatch: (event, data) => {
           if (event === "READY") {
             this.user = (data as GatewayReadyDispatchData).user
+            this.readyAt = Date.now()
             ready = true
             syncCommands(this).then(resolve, reject)
           }
@@ -117,7 +121,8 @@ export class DefeatClient {
     else console.error(error)
     if (this.commands.some((c) => c.type === "error")) {
       const message = error instanceof Error ? error.message : String(error)
-      for (const c of this.commands) if (c.type === "error") this.run(c, { args: [], event: { message } })
+      for (const c of this.commands)
+        if (c.type === "error") this.run(c, { args: [], event: { message }, extras: message })
     }
   }
 
@@ -154,6 +159,7 @@ export class DefeatClient {
     const name = eventByDispatch.get(event)
     if (!name || suppress) return
     if (name === "messageCreate") {
+      notify(event, data)
       this.onMessage(data as APIMessage)
       return
     }
@@ -189,16 +195,28 @@ export class DefeatClient {
 
   async execute(c: CompiledCommand, data: Omit<DiscordData, "client" | "container">, report = true): Promise<void> {
     const container = new Container()
+    const runData = { ...data, command: c.command, client: this, container } satisfies DiscordData as Record<string, unknown>
     try {
-      const output = await run(c.program, {
-        data: { ...data, command: c.command, client: this, container } satisfies DiscordData,
-      })
+      const output = await run(c.program, { data: runData })
       const channel = container.channel ?? data.message?.channel_id
       if (output === null || !channel) return
       container.content = output
       const payload = container.payload(channel === data.message?.channel_id ? data.message.id : undefined)
-      if (payload) await this.rest.request("POST", `/channels/${channel}/messages`, payload, undefined, container.files)
+      if (!payload) return
+      const sent = await this.rest.request<APIMessage>(
+        "POST",
+        `/channels/${channel}/messages`,
+        payload,
+        undefined,
+        container.files,
+      )
+      if (container.deleteIn !== undefined)
+        setTimeout(
+          () => this.rest.request("DELETE", `/channels/${channel}/messages/${sent.id}`).catch(() => {}),
+          container.deleteIn,
+        )
     } catch (e) {
+      if (runData.disableConsoleErrors) return
       if (report) this.report(e)
       else console.error(e)
     }

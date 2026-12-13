@@ -10,7 +10,7 @@ export async function loadCommands(dir: string): Promise<Command[]> {
   const commands: Command[] = []
   for (const file of files) {
     const path = resolve(dir, file)
-    const mod = (await import(pathToFileURL(path).href)) as { default?: Command | Command[] }
+    const mod = (await import(`${pathToFileURL(path).href}?t=${Date.now()}`)) as { default?: Command | Command[] }
     if (!mod.default) throw new Error(`${path}: expected a default export with a command or an array of commands`)
     for (const command of [mod.default].flat()) commands.push({ ...command, path })
   }

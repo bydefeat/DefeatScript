@@ -3,7 +3,7 @@ import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core
 import { discord } from "@/discord/data"
 import { parseColor } from "@/discord/views"
 
-const embed = (ctx: Ctx): APIEmbed => discord(ctx).container.embed()
+const embed = (ctx: Ctx, index: number | undefined): APIEmbed => discord(ctx).container.embed(index ?? 0)
 
 const color = (text: string): number => {
   const c = parseColor(text)
@@ -14,60 +14,91 @@ const color = (text: string): number => {
 const setter = (name: string, apply: (e: APIEmbed, value: string) => void) =>
   defineFunction({
     name,
-    args: [arg.string()],
-    run: (ctx, value) => {
-      apply(embed(ctx), value)
+    args: [arg.string(), arg.number().optional()],
+    run: (ctx, value, index) => {
+      apply(embed(ctx, index), value)
     },
   })
 
 export default defineModule({
   name: "embed",
   functions: [
-    setter("$title", (e, v) => {
-      e.title = v
-    }),
     setter("$description", (e, v) => {
-      e.description = v
+      e.description = v || undefined
     }),
     setter("$color", (e, v) => {
-      e.color = color(v)
+      e.color = v ? color(v) : undefined
     }),
     setter("$image", (e, v) => {
-      e.image = { url: v }
+      e.image = v ? { url: v } : undefined
     }),
     setter("$thumbnail", (e, v) => {
-      e.thumbnail = { url: v }
+      e.thumbnail = v ? { url: v } : undefined
     }),
     setter("$embedURL", (e, v) => {
       e.url = v
     }),
     defineFunction({
+      name: "$title",
+      args: [arg.string(), arg.string().optional(), arg.number().optional()],
+      run: (ctx, title, url, index) => {
+        const e = embed(ctx, index)
+        e.title = title || undefined
+        if (url) e.url = url
+      },
+    }),
+    defineFunction({
       name: "$footer",
-      args: [arg.string(), arg.string().optional()],
-      run: (ctx, text, icon) => {
-        embed(ctx).footer = { text, icon_url: icon }
+      args: [arg.string(), arg.string().optional(), arg.number().optional()],
+      run: (ctx, text, icon, index) => {
+        embed(ctx, index).footer = { text, icon_url: icon || undefined }
       },
     }),
     defineFunction({
       name: "$author",
-      args: [arg.string(), arg.string().optional()],
-      run: (ctx, name, icon) => {
-        embed(ctx).author = { name, icon_url: icon }
+      args: [arg.string(), arg.string().optional(), arg.string().optional(), arg.number().optional()],
+      run: (ctx, name, icon, url, index) => {
+        embed(ctx, index).author = { name, icon_url: icon || undefined, url: url || undefined }
       },
     }),
     defineFunction({
       name: "$addField",
-      args: [arg.string(), arg.string(), arg.bool().optional()],
-      run: (ctx, name, value, inline) => {
-        const e = embed(ctx)
-        e.fields = [...(e.fields ?? []), { name, value, inline }]
+      args: [arg.string(), arg.string(), arg.bool().optional(), arg.number().optional()],
+      run: (ctx, name, value, inline, index) => {
+        const e = embed(ctx, index)
+        e.fields = [...(e.fields ?? []), { name, value, inline: inline ?? false }]
+      },
+    }),
+    defineFunction({
+      name: "$deleteField",
+      args: [arg.number(), arg.number().optional()],
+      run: (ctx, field, index) => {
+        embed(ctx, index).fields?.splice(field, 1)
+      },
+    }),
+    defineFunction({
+      name: "$editField",
+      args: [
+        arg.number(),
+        arg.string().optional(),
+        arg.string().optional(),
+        arg.bool().optional(),
+        arg.number().optional(),
+      ],
+      run: (ctx, i, name, value, inline, index) => {
+        const field = embed(ctx, index).fields?.[i]
+        if (!field) return
+        if (name) field.name = name
+        if (value) field.value = value
+        if (inline !== undefined) field.inline = inline
       },
     }),
     defineFunction({
       name: "$timestamp",
-      args: [arg.number().optional()],
-      run: (ctx, ms) => {
-        embed(ctx).timestamp = new Date(ms ?? Date.now()).toISOString()
+      brackets: false,
+      args: [arg.number().optional(), arg.number().optional()],
+      run: (ctx, ms, index) => {
+        embed(ctx, index).timestamp = new Date(ms || Date.now()).toISOString()
       },
     }),
   ],

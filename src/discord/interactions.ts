@@ -1,5 +1,225 @@
+import type { APIMessage, APIUser } from "discord-api-types/v10"
+import { type Ctx, type MaybePromise, type Program, run } from "@/core"
 import type { DefeatClient } from "@/discord/client"
+import type { Command } from "@/discord/commands/prefix"
+import { findSlash, hasSlashCommands, loadSlashCommands, slashJSON } from "@/discord/commands/slash"
+import { Container } from "@/discord/container"
+import { type DiscordData, discord } from "@/discord/data"
 
-export function handleInteraction(_client: DefeatClient, _interaction: unknown): void {}
+export interface Comp {
+  type: number
+  custom_id?: string
+  components?: Comp[]
+  component?: Comp
+  accessory?: Comp
+  disabled?: boolean
+  value?: unknown
+  values?: string[]
+  options?: Record<string, unknown>[]
+  [key: string]: unknown
+}
 
-export async function syncCommands(_client: DefeatClient): Promise<void> {}
+export interface Option {
+  name: string
+  type: number
+  value?: string | number | boolean
+  focused?: boolean
+  options?: Option[]
+}
+
+export interface Interaction {
+  id: string
+  application_id: string
+  type: number
+  token: string
+  guild_id?: string
+  channel_id?: string
+  locale?: string
+  context?: number
+  authorizing_integration_owners?: Record<string, string>
+  member?: Record<string, unknown> & { user?: APIUser }
+  user?: APIUser
+  message?: APIMessage
+  data?: {
+    id?: string
+    name?: string
+    type?: number
+    guild_id?: string
+    custom_id?: string
+    component_type?: number
+    values?: string[]
+    options?: Option[]
+    components?: Comp[]
+    target_id?: string
+    resolved?: {
+      users?: Record<string, APIUser>
+      members?: Record<string, Record<string, unknown>>
+      messages?: Record<string, APIMessage>
+      attachments?: Record<string, { url: string }>
+    }
+  }
+}
+
+export interface Build {
+  choices: { name: string; value: string }[]
+  modal?: { custom_id: string; title: string; components: Comp[] }
+  followUp?: boolean
+  update?: boolean
+  withResponse?: boolean
+  row?: Comp
+  box?: Comp
+  section?: Comp
+  label?: Comp
+  gallery?: Comp
+}
+
+const builds = new WeakMap<Container, Build>()
+const acks = new WeakMap<Interaction, { replied?: boolean; deferred?: boolean }>()
+
+export const buildOf = (container: Container): Build => {
+  const b = builds.get(container) ?? { choices: [] }
+  builds.set(container, b)
+  return b
+}
+
+export const build = (ctx: Ctx): Build => buildOf(discord(ctx).container)
+
+export const ack = (i: Interaction) => {
+  const a = acks.get(i) ?? {}
+  acks.set(i, a)
+  return a
+}
+
+export const interactionOf = (ctx: Ctx) => discord(ctx).interaction as Interaction | undefined
+export const repliable = (i: Interaction) => i.type === 2 || i.type === 3 || i.type === 5
+export const canModal = (i: Interaction) => i.type === 2 || i.type === 3
+export const webhook = (i: Interaction) => `/webhooks/${i.application_id}/${i.token}`
+
+export const callback = <T = unknown>(
+  client: DefeatClient,
+  i: Interaction,
+  type: number,
+  data?: unknown,
+  container?: Container,
+  query = "",
+) =>
+  client.rest.request<T>(
+    "POST",
+    `/interactions/${i.id}/${i.token}/callback${query}`,
+    data === undefined ? { type } : { type, data },
+    undefined,
+    container?.files,
+  )
+
+async function respond(client: DefeatClient, i: Interaction, c: Container): Promise<APIMessage | undefined> {
+  const b = buildOf(c)
+  const a = ack(i)
+  if (i.type === 4) {
+    if (b.choices.length) await callback(client, i, 8, { choices: b.choices })
+    return
+  }
+  if (b.modal && !a.replied && canModal(i)) {
+    a.replied = true
+    await callback(client, i, 9, b.modal)
+    return
+  }
+  const payload = c.payload()
+  if (!payload || !repliable(i)) return
+  if (b.followUp) return client.rest.request("POST", webhook(i), payload, undefined, c.files)
+  if (a.deferred || a.replied)
+    return client.rest.request("PATCH", `${webhook(i)}/messages/@original`, payload, undefined, c.files)
+  a.replied = true
+  const res = await callback<{ resource?: { message?: APIMessage } } | undefined>(
+    client,
+    i,
+    b.update ? 7 : 4,
+    payload,
+    c,
+    b.withResponse ? "?with_response=true" : "",
+  )
+  return res?.resource?.message
+}
+
+export async function send(ctx: Ctx): Promise<APIMessage | undefined> {
+  const data = discord(ctx)
+  const i = data.interaction as Interaction | undefined
+  const container = data.container
+  data.container = new Container()
+  if (!i) return
+  return respond(data.client, i, container).catch(() => undefined)
+}
+
+const report = (client: DefeatClient, e: unknown) =>
+  client.options.onError ? client.options.onError(e) : console.error(e)
+
+async function execute(client: DefeatClient, program: Program, i: Interaction, command?: Command) {
+  const data: DiscordData = { client, container: new Container(), interaction: i, event: i, args: [], command }
+  try {
+    const output = await run(program, { data: data as unknown as Record<string, unknown> })
+    if (output === null) return
+    data.container.content = output
+    await respond(client, i, data.container)
+  } catch (e) {
+    report(client, e)
+  }
+}
+
+type Waiter = (event: string, data: unknown) => void
+const waiters = new Set<Waiter>()
+
+export function notify(event: string, data: unknown): void {
+  for (const w of waiters) w(event, data)
+}
+
+export function waitEvent<T>(
+  event: string,
+  test: (data: T) => MaybePromise<boolean>,
+  ms: number,
+): Promise<T | undefined> {
+  return new Promise((resolve) => {
+    let queue = Promise.resolve()
+    const done = (value?: T) => {
+      waiters.delete(waiter)
+      clearTimeout(timer)
+      resolve(value)
+    }
+    const waiter: Waiter = (e, d) => {
+      if (e !== event) return
+      queue = queue
+        .then(async () => {
+          if (waiters.has(waiter) && (await test(d as T))) done(d as T)
+        })
+        .catch(() => {})
+    }
+    const timer = setTimeout(done, ms)
+    waiters.add(waiter)
+  })
+}
+
+export function handleInteraction(client: DefeatClient, raw: unknown): void {
+  const i = raw as Interaction
+  notify("INTERACTION_CREATE", i)
+  if (i.type === 2 || i.type === 4) {
+    const slash = findSlash(client, i.data)
+    if (slash) void execute(client, slash.program, i)
+  }
+  for (const c of client.commands) {
+    if (c.type !== "interactionCreate") continue
+    if (!c.command.name || c.command.name === i.data?.custom_id) void execute(client, c.program, i, c.command)
+  }
+}
+
+export async function syncCommands(client: DefeatClient): Promise<void> {
+  const dir = (client.options as { applicationCommands?: string }).applicationCommands
+  if (!dir) return
+  await loadSlashCommands(client, dir)
+  if (hasSlashCommands(client))
+    await client.rest.request("PUT", `/applications/${client.user?.id}/commands`, slashJSON(client, "global"))
+}
+
+export const registerGuildCommands = (client: DefeatClient, guild: string) =>
+  client.rest.request<unknown[]>(
+    "PUT",
+    `/applications/${client.user?.id}/guilds/${guild}/commands`,
+    slashJSON(client, "guild"),
+  )

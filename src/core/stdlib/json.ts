@@ -1,13 +1,13 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
-import type { Value } from "@/core/runtime/value"
+import type { Ctx } from "@/core/runtime/run"
+import { stringify, type Value } from "@/core/runtime/value"
 import { DefeatError } from "@/core/syntax/ast"
 
 type Container = Value[] | { [key: string]: Value }
 
 const FORBIDDEN = new Set(["__proto__", "constructor", "prototype"])
 
-const keysOf = (path: string): string[] => {
-  const keys = path.split(".")
+const guard = (keys: string[]): string[] => {
   for (const k of keys) if (FORBIDDEN.has(k)) throw new DefeatError(`Key "${k}" is not allowed`)
   return keys
 }
@@ -42,6 +42,15 @@ const parse = (text: string): Value => {
   }
 }
 
+export const parseJSON = (v: Value): Value => {
+  if (typeof v !== "string") return v
+  try {
+    return JSON.parse(v)
+  } catch {
+    return v
+  }
+}
+
 const object = (v: Value): Record<string, Value> => {
   if (isContainer(v)) return v as Record<string, Value>
   if (typeof v === "string") {
@@ -51,15 +60,30 @@ const object = (v: Value): Record<string, Value> => {
   throw new DefeatError("Expected a JSON object or array")
 }
 
+const stored = (ctx: Ctx, name: string) => {
+  const v = ctx.scope.get(name)
+  return isContainer(v) ? (v as Record<string, Value>) : undefined
+}
+
+const update = (ctx: Ctx, keys: string[], value: Value | undefined): boolean => {
+  const [name, ...path] = guard(keys) as [string, ...string[]]
+  if (!path.length) {
+    if (value === undefined) return ctx.scope.delete(name)
+    ctx.scope.set(name, value)
+    return true
+  }
+  const root = ctx.scope.get(name)
+  const parent = path.length > 1 ? getPath(root ?? null, path.slice(0, -1)) : root
+  if (!isContainer(parent)) return false
+  if (value === undefined && child(parent, path.at(-1) as string) === undefined) return false
+  ctx.scope.set(name, setPath(root, path, value))
+  return true
+}
+
 export default defineModule({
   name: "json",
   functions: [
     defineFunction({ name: "$jsonParse", args: [arg.string()], run: (_ctx, text) => parse(text) }),
-    defineFunction({
-      name: "$jsonStringify",
-      args: [arg.any(), arg.number().optional()],
-      run: (_ctx, v, indent) => JSON.stringify(v, null, indent),
-    }),
     defineFunction({
       name: "$isJSON",
       args: [arg.string()],
@@ -75,24 +99,82 @@ export default defineModule({
     defineFunction({
       name: "$jsonGet",
       args: [arg.any(), arg.string()],
-      run: (_ctx, v, path) => getPath(object(v), keysOf(path)) ?? null,
+      run: (_ctx, v, path) => getPath(object(v), guard(path.split("."))) ?? null,
     }),
     defineFunction({
-      name: "$jsonHas",
-      args: [arg.any(), arg.string()],
-      run: (_ctx, v, path) => getPath(object(v), keysOf(path)) !== undefined,
+      name: "$jsonLoad",
+      args: [arg.string(), arg.any()],
+      run: (ctx, name, json) => ctx.scope.set(name, parseJSON(json)),
+    }),
+    defineFunction({
+      name: "$jsonStringify",
+      args: [arg.string(), arg.number().optional()],
+      run: (ctx, name, space) => JSON.stringify(ctx.scope.get(name), null, space || undefined),
     }),
     defineFunction({
       name: "$jsonSet",
-      args: [arg.any(), arg.string(), arg.any()],
-      run: (_ctx, v, path, value) => setPath(object(v), keysOf(path), value),
+      args: [arg.any().rest()],
+      run: (ctx, args) => {
+        if (args.length < 2) throw new DefeatError("$jsonSet needs at least a variable and a value")
+        return update(ctx, args.slice(0, -1).map(stringify), parseJSON(args.at(-1) as Value))
+      },
     }),
     defineFunction({
       name: "$jsonDelete",
-      args: [arg.any(), arg.string()],
-      run: (_ctx, v, path) => setPath(object(v), keysOf(path), undefined),
+      args: [arg.string().rest()],
+      run: (ctx, keys) => update(ctx, keys, undefined),
     }),
-    defineFunction({ name: "$jsonKeys", args: [arg.any()], run: (_ctx, v) => Object.keys(object(v)) }),
-    defineFunction({ name: "$jsonValues", args: [arg.any()], run: (_ctx, v) => Object.values(object(v)) }),
+    defineFunction({
+      name: "$jsonHas",
+      args: [arg.string(), arg.string()],
+      run: (ctx, name, key) => {
+        const json = stored(ctx, name)
+        return json && Object.hasOwn(json, key)
+      },
+    }),
+    defineFunction({
+      name: "$jsonKeys",
+      args: [arg.string()],
+      run: (ctx, name) => {
+        const json = stored(ctx, name)
+        return json && Object.keys(json)
+      },
+    }),
+    defineFunction({
+      name: "$jsonValues",
+      args: [arg.string(), arg.string().optional()],
+      run: (ctx, name, sep = ", ") => {
+        const json = stored(ctx, name)
+        return json && Object.values(json).map(stringify).join(sep)
+      },
+    }),
+    defineFunction({
+      name: "$jsonEntries",
+      args: [arg.string()],
+      run: (ctx, name) => {
+        const json = stored(ctx, name)
+        return json && Object.entries(json)
+      },
+    }),
+    defineFunction({
+      name: "$jsonFromEntries",
+      args: [arg.string()],
+      run: (ctx, name) => {
+        const entries = ctx.scope.get(name)
+        if (!Array.isArray(entries) || !entries.every((e) => Array.isArray(e))) return
+        return Object.fromEntries(entries.map(([k, v]) => [stringify(k), v ?? null]))
+      },
+    }),
+    defineFunction({
+      name: "$jsonAssign",
+      args: [arg.string(), arg.string().optional(), arg.any().rest()],
+      run: (ctx, name, other, objects) => {
+        const json = stored(ctx, name)
+        if (!json) return
+        const merged = objects.reduce<Value>((acc, o) => ({ ...(acc as object), ...object(parseJSON(o)) }), json)
+        if (!other) return merged
+        ctx.scope.set(other, merged)
+      },
+    }),
   ],
 })

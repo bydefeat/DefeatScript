@@ -1,12 +1,13 @@
-import type { APIMessage } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction, defineModule, type Lazy, type Result, Signal, stringify, then } from "@/core"
 import { parseDuration } from "@/core/stdlib/time"
-import { currentMessage, discord } from "@/discord/data"
+import { discord } from "@/discord/data"
 
 const KEY = (id: string) => `cd:${id}`
 
 const timeLeft = (ctx: Ctx, id: string) =>
   then(discord(ctx).client.store.get(KEY(id)), (v) => Math.max(0, Number(v ?? 0) - Date.now()))
+
+const remove = (ctx: Ctx, id: string) => then(discord(ctx).client.store.delete(KEY(id)), () => undefined)
 
 const apply = (ctx: Ctx, id: string, duration: string, code: Lazy | undefined): Result | Promise<Result> =>
   then(timeLeft(ctx, id), (left): Result | Promise<Result> => {
@@ -19,14 +20,33 @@ const apply = (ctx: Ctx, id: string, duration: string, code: Lazy | undefined): 
     return then(discord(ctx).client.store.set(KEY(id), Date.now() + ms, ms), () => null)
   })
 
-const commandName = (ctx: Ctx) => discord(ctx).command?.name ?? "event"
+const scoped = (ctx: Ctx, type: string, ids: string[]) =>
+  [discord(ctx).command?.name ?? "event", type, ...ids].join("_")
 
-const shortcut = (name: string, owner: (m: APIMessage & { guild_id?: string }) => string) =>
-  defineFunction({
-    name,
-    args: [arg.string(), arg.lazy().optional()],
-    run: (ctx, duration, code) => apply(ctx, `${commandName(ctx)}_${owner(currentMessage(ctx, name))}`, duration, code),
-  })
+const family = (type: string, label: string, ids: number) => {
+  const keys = Array.from({ length: ids }, () => arg.string())
+  return [
+    defineFunction({
+      name: `$${type}Cooldown`,
+      args: [...keys, arg.string(), arg.lazy().optional()],
+      run: (ctx, ...a) => {
+        const code = a.pop() as Lazy | undefined
+        const duration = a.pop() as string
+        return apply(ctx, scoped(ctx, type, a as string[]), duration, code)
+      },
+    }),
+    defineFunction({
+      name: `$get${label}CooldownTime`,
+      args: keys,
+      run: (ctx, ...a) => timeLeft(ctx, scoped(ctx, type, a as string[])),
+    }),
+    defineFunction({
+      name: `$delete${label}Cooldown`,
+      args: keys,
+      run: (ctx, ...a) => remove(ctx, scoped(ctx, type, a as string[])),
+    }),
+  ]
+}
 
 export default defineModule({
   name: "cooldown",
@@ -36,14 +56,11 @@ export default defineModule({
       args: [arg.string(), arg.string(), arg.lazy().optional()],
       run: (ctx, id, duration, code) => apply(ctx, id, duration, code),
     }),
-    shortcut("$userCooldown", (m) => m.author.id),
-    shortcut("$guildCooldown", (m) => m.guild_id ?? m.channel_id),
-    shortcut("$channelCooldown", (m) => m.channel_id),
     defineFunction({ name: "$getCooldownTime", args: [arg.string()], run: (ctx, id) => timeLeft(ctx, id) }),
-    defineFunction({
-      name: "$deleteCooldown",
-      args: [arg.string()],
-      run: (ctx, id) => discord(ctx).client.store.delete(KEY(id)),
-    }),
+    defineFunction({ name: "$deleteCooldown", args: [arg.string()], run: (ctx, id) => remove(ctx, id) }),
+    ...family("user", "User", 1),
+    ...family("guild", "Guild", 1),
+    ...family("channel", "Channel", 1),
+    ...family("member", "Member", 2),
   ],
 })

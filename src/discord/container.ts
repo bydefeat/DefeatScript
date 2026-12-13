@@ -12,6 +12,7 @@ export class Container {
   components: unknown[] = []
   files: FileUpload[] = []
   flags = 0
+  deleteIn?: number
   reply = false
   replyPing = false
   replyTo?: string

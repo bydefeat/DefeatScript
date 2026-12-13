@@ -49,7 +49,10 @@ class Codegen {
     const given = call.args ?? []
 
     const argFns: ArgFn[] = []
-    if (!def.ignoreArgs)
+    if (def.ignoreArgs) {
+      const text = this.source.slice(call.span.start, call.span.end)
+      argFns.push(() => text)
+    } else
       specs.forEach((spec, i) => {
         if (spec.isRest) {
           const rest = given.slice(i).map((parts, j) => this.arg(spec, parts, call, i + j))

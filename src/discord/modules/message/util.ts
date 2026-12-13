@@ -1,0 +1,76 @@
+import { Buffer } from "node:buffer"
+import { readFile } from "node:fs/promises"
+import { extname } from "node:path"
+import type { APIMessage } from "discord-api-types/v10"
+import { type Ctx, DefeatError, type MaybePromise, type Value } from "@/core"
+import { contextChannel, discord } from "@/discord/data"
+
+export type Message = APIMessage & { guild_id?: string }
+
+export const eventField = (ctx: Ctx, key: string): unknown =>
+  (discord(ctx).event as Record<string, unknown> | undefined)?.[key]
+
+export const messageTarget = (ctx: Ctx, fn: string, channel?: string, id?: string): [string, string] => {
+  const message = id || discord(ctx).message?.id || (eventField(ctx, "message_id") as string | undefined)
+  if (!message) throw new DefeatError(`${fn} needs a message, pass a message ID`)
+  return [contextChannel(ctx, fn, channel), message]
+}
+
+export const findMessage = (ctx: Ctx, fn: string, channel?: string, id?: string): MaybePromise<Message> => {
+  const { message, client } = discord(ctx)
+  if (message && (!id || id === message.id)) return message
+  const [c, m] = messageTarget(ctx, fn, channel, id)
+  return client.rest.request<Message>("GET", `/channels/${c}/messages/${m}`)
+}
+
+export const ok = (p: Promise<unknown>) =>
+  p.then(
+    () => true,
+    () => false,
+  )
+
+export const count = async (items: string[], each: (item: string) => Promise<unknown>) => {
+  let n = 0
+  for (const item of items) if (await ok(each(item))) n++
+  return n
+}
+
+export const list = (items: Value[], sep?: string): Value => (sep === undefined ? items : items.join(sep))
+
+export const nameOf = (map: Record<string, number>, v: number | undefined) =>
+  Object.keys(map).find((k) => map[k] === v) ?? null
+
+export const flagNames = (map: Record<string, number>, bits = 0) =>
+  Object.keys(map).filter((k) => bits & (map[k] as number))
+
+export const emojiText = (e: { id?: string | null; name?: string | null; animated?: boolean } | null | undefined) =>
+  e ? (e.id ? `<${e.animated ? "a" : ""}:${e.name}:${e.id}>` : (e.name ?? "")) : null
+
+export const reactionKey = (emoji: string) => encodeURIComponent(emoji.replace(/^<a?:/, "").replace(/>$/, ""))
+
+export const sameEmoji = (e: { id?: string | null; name?: string | null }, text: string) => {
+  const id = text.match(/(\d{16,23})>?$/)?.[1]
+  return id ? e.id === id : e.name === text
+}
+
+const MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".json": "application/json",
+}
+
+export const loadFile = async (src: string): Promise<{ data: Uint8Array; type: string }> => {
+  if (/^https?:\/\//.test(src)) {
+    const res = await fetch(src)
+    if (!res.ok) throw new DefeatError(`Could not download ${src} (${res.status})`)
+    return { data: new Uint8Array(await res.arrayBuffer()), type: res.headers.get("content-type") ?? "image/png" }
+  }
+  return { data: new Uint8Array(await readFile(src)), type: MIME[extname(src).toLowerCase()] ?? "image/jpeg" }
+}
+
+export const dataURI = async (src: string) => {
+  if (src.startsWith("data:")) return src
+  const { data, type } = await loadFile(src)
+  return `data:${type};base64,${Buffer.from(data).toString("base64")}`
+}

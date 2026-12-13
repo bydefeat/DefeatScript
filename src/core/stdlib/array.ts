@@ -1,113 +1,399 @@
-import { arg, defineFunction, defineModule, type LazyExpr } from "@/core/define"
+import { arg, defineFunction, defineModule, type Lazy, type LazyExpr } from "@/core/define"
 import { type Ctx, type MaybePromise, type Result, repeat, Signal, then } from "@/core/runtime/run"
 import { looseEquals, stringify, type Value } from "@/core/runtime/value"
+import { parseJSON } from "@/core/stdlib/json"
 
-const eachItem = <T>(
+const SPLITS = "splits"
+const segmenter = new Intl.Segmenter()
+
+const list = (ctx: Ctx, name: string): readonly Value[] | undefined => {
+  const v = ctx.scope.get(name)
+  return Array.isArray(v) ? v : undefined
+}
+
+const edit = (ctx: Ctx, name: string, fn: (a: Value[]) => Value | undefined | void): Value | undefined | void => {
+  const a = list(ctx, name)
+  if (!a) return
+  const copy = [...a]
+  const r = fn(copy)
+  ctx.scope.set(name, copy)
+  return r
+}
+
+const output = (ctx: Ctx, other: string | undefined, a: Value[]) => {
+  if (!other) return a
+  ctx.scope.set(other, a)
+}
+
+const returned = (body: Lazy) => () => then(body(), (r) => (r instanceof Signal && r.type === "return" ? r.value : r))
+
+const walk = <T>(
   ctx: Ctx,
-  items: readonly Value[],
   name: string,
-  visit: (item: Value, i: number) => MaybePromise<T | Signal>,
-  collect: (value: T, item: Value) => void,
+  element: string,
+  body: () => MaybePromise<T | Signal>,
+  visit: (r: T, item: Value, i: number) => boolean | undefined,
+  backwards = false,
 ): MaybePromise<Signal | undefined> => {
-  const outer = ctx.scope
+  const items = list(ctx, name) ?? []
   let signal: Signal | undefined
   return then(
-    repeat((i) => {
-      if (i >= items.length) return false
+    repeat((n) => {
+      if (n >= items.length) return false
+      const i = backwards ? items.length - 1 - n : n
       const item = items[i] as Value
-      ctx.scope = outer.child()
-      ctx.scope.set(name, item)
-      return then(visit(item, i), (r) => {
-        ctx.scope = outer
-        if (r instanceof Signal) {
-          if (r.type === "continue") return true
-          if (r.type !== "break") signal = r
-          return false
-        }
-        collect(r, item)
-        return true
+      ctx.scope.set(element, item)
+      return then(body(), (r) => {
+        if (!(r instanceof Signal)) return !visit(r, item, i)
+        if (r.type === "continue") return true
+        if (r.type !== "break") signal = r
+        return false
       })
     }),
     () => signal,
   )
 }
 
-const compare = (a: Value, b: Value) =>
-  typeof a === "number" && typeof b === "number" ? a - b : stringify(a).localeCompare(stringify(b))
+const find = (name: string, backwards: boolean, pick: (item: Value, i: number) => Value, none?: Value, want = true) =>
+  defineFunction({
+    name,
+    args: [arg.string(), arg.string(), arg.lazyExpr()],
+    run: (ctx, array, element, condition: LazyExpr) => {
+      let found = none
+      return then(
+        walk(
+          ctx,
+          array,
+          element,
+          condition,
+          (ok, item, i) => {
+            if (ok !== want) return false
+            found = pick(item, i)
+            return true
+          },
+          backwards,
+        ),
+        (signal) => signal ?? found,
+      )
+    },
+  })
+
+const sortWith = (
+  items: readonly Value[],
+  compare: (a: Value, b: Value) => MaybePromise<number | Signal>,
+): MaybePromise<Value[] | Signal> => {
+  const out: Value[] = []
+  let signal: Signal | undefined
+  return then(
+    repeat((i) => {
+      if (i >= items.length) return false
+      const item = items[i] as Value
+      const place = (lo: number, hi: number): MaybePromise<boolean> => {
+        if (lo >= hi) {
+          out.splice(lo, 0, item)
+          return true
+        }
+        const mid = (lo + hi) >> 1
+        return then(compare(item, out[mid] as Value), (r) => {
+          if (r instanceof Signal) {
+            signal = r
+            return false
+          }
+          return r < 0 ? place(lo, mid) : place(mid + 1, hi)
+        })
+      }
+      return place(0, out.length)
+    }),
+    () => signal ?? out,
+  )
+}
+
+const shuffle = (a: Value[]) => {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[a[i], a[j]] = [a[j] as Value, a[i] as Value]
+  }
+}
 
 export default defineModule({
   name: "array",
   functions: [
     defineFunction({ name: "$array", args: [arg.any().rest().optional()], run: (_ctx, values) => values }),
-    defineFunction({ name: "$arrayLength", args: [arg.array()], run: (_ctx, a) => a.length }),
+    defineFunction({ name: "$isArray", args: [arg.any()], run: (_ctx, v) => Array.isArray(parseJSON(v)) }),
+    defineFunction({
+      name: "$arrayCreate",
+      args: [arg.string(), arg.number().optional()],
+      run: (ctx, name, length) =>
+        ctx.scope.set(
+          name,
+          Array.from({ length: length || 0 }, () => null),
+        ),
+    }),
+    defineFunction({
+      name: "$arrayLoad",
+      args: [arg.string(), arg.string().optional(), arg.string().rest().optional()],
+      run: (ctx, name, sep, values) => ctx.scope.set(name, sep === undefined ? [] : values.join(";").split(sep)),
+    }),
+    defineFunction({
+      name: "$arrayUnload",
+      args: [arg.string()],
+      run: (ctx, name) => {
+        ctx.scope.delete(name)
+      },
+    }),
+    defineFunction({
+      name: "$arrayClear",
+      args: [arg.string()],
+      run: (ctx, name) => {
+        edit(ctx, name, (a) => {
+          a.length = 0
+          return undefined
+        })
+      },
+    }),
+    defineFunction({ name: "$arrayLength", args: [arg.string()], run: (ctx, name) => list(ctx, name)?.length ?? 0 }),
     defineFunction({
       name: "$arrayAt",
-      args: [arg.array(), arg.number()],
-      run: (_ctx, a, i) => a.at(i) ?? null,
+      args: [arg.string(), arg.number()],
+      run: (ctx, name, i) => list(ctx, name)?.at(i),
     }),
     defineFunction({
       name: "$arrayJoin",
-      args: [arg.array(), arg.string().optional()],
-      run: (_ctx, a, separator = ", ") => a.map(stringify).join(separator),
+      args: [arg.string(), arg.string().optional()],
+      run: (ctx, name, sep = ", ") => list(ctx, name)?.map(stringify).join(sep),
     }),
     defineFunction({
       name: "$arrayIncludes",
-      args: [arg.array(), arg.any()],
-      run: (_ctx, a, v) => a.some((x) => looseEquals(x, v)),
+      args: [arg.string(), arg.any()],
+      run: (ctx, name, v) => list(ctx, name)?.some((x) => looseEquals(x, v)) ?? false,
     }),
     defineFunction({
       name: "$arrayIndexOf",
-      args: [arg.array(), arg.any()],
-      run: (_ctx, a, v) => a.findIndex((x) => looseEquals(x, v)),
+      args: [arg.string(), arg.any()],
+      run: (ctx, name, v) => list(ctx, name)?.findIndex((x) => looseEquals(x, v)) ?? -1,
     }),
     defineFunction({
-      name: "$arrayPush",
-      args: [arg.array(), arg.any().rest()],
-      run: (_ctx, a, values) => [...a, ...values],
+      name: "$arrayLastIndexOf",
+      args: [arg.string(), arg.any()],
+      run: (ctx, name, v) => list(ctx, name)?.findLastIndex((x) => looseEquals(x, v)) ?? -1,
     }),
     defineFunction({
-      name: "$arrayConcat",
-      args: [arg.array().rest()],
-      run: (_ctx, arrays) => arrays.flat(),
-    }),
-    defineFunction({
-      name: "$arraySlice",
-      args: [arg.array(), arg.number(), arg.number().optional()],
-      run: (_ctx, a, start, end) => a.slice(start, end),
-    }),
-    defineFunction({ name: "$arrayReverse", args: [arg.array()], run: (_ctx, a) => a.toReversed() }),
-    defineFunction({ name: "$arraySort", args: [arg.array()], run: (_ctx, a) => a.toSorted(compare) }),
-    defineFunction({
-      name: "$arrayUnique",
-      args: [arg.array()],
-      run: (_ctx, a) => a.filter((x, i) => a.findIndex((y) => looseEquals(x, y)) === i),
+      name: "$arrayRandomIndex",
+      args: [arg.string()],
+      run: (ctx, name) => {
+        const a = list(ctx, name)
+        return a && Math.floor(Math.random() * a.length)
+      },
     }),
     defineFunction({
       name: "$arrayRandomValue",
-      args: [arg.array()],
-      run: (_ctx, a) => a[Math.floor(Math.random() * a.length)] ?? null,
+      args: [arg.string()],
+      run: (ctx, name) => {
+        const a = list(ctx, name)
+        return a?.[Math.floor(Math.random() * a.length)]
+      },
+    }),
+    defineFunction({
+      name: "$arrayPush",
+      args: [arg.string(), arg.string().rest()],
+      run: (ctx, name, values) => {
+        edit(ctx, name, (a) => void a.push(...values))
+      },
+    }),
+    defineFunction({
+      name: "$arrayPushJSON",
+      args: [arg.string(), arg.any().rest()],
+      run: (ctx, name, values) => {
+        edit(ctx, name, (a) => void a.push(...values.map(parseJSON)))
+      },
+    }),
+    defineFunction({
+      name: "$arrayUnshift",
+      args: [arg.string(), arg.string().rest()],
+      run: (ctx, name, values) => {
+        edit(ctx, name, (a) => void a.unshift(...values))
+      },
+    }),
+    defineFunction({
+      name: "$arrayUnshiftJSON",
+      args: [arg.string(), arg.any().rest()],
+      run: (ctx, name, values) => {
+        edit(ctx, name, (a) => void a.unshift(...values.map(parseJSON)))
+      },
+    }),
+    defineFunction({ name: "$arrayPop", args: [arg.string()], run: (ctx, name) => edit(ctx, name, (a) => a.pop()) }),
+    defineFunction({
+      name: "$arrayShift",
+      args: [arg.string()],
+      run: (ctx, name) => edit(ctx, name, (a) => a.shift()),
+    }),
+    defineFunction({
+      name: "$arraySplice",
+      args: [arg.string(), arg.number(), arg.number(), arg.string().rest().optional()],
+      run: (ctx, name, index, count, elements) => edit(ctx, name, (a) => a.splice(index, count, ...elements)),
+    }),
+    defineFunction({
+      name: "$arrayFill",
+      args: [arg.string(), arg.any()],
+      run: (ctx, name, v) => {
+        edit(ctx, name, (a) => void a.fill(parseJSON(v)))
+      },
+    }),
+    defineFunction({
+      name: "$arrayShuffle",
+      args: [arg.string()],
+      run: (ctx, name) => {
+        edit(ctx, name, shuffle)
+      },
+    }),
+    defineFunction({
+      name: "$arrayConcat",
+      args: [arg.string().optional(), arg.string().rest()],
+      run: (ctx, name, names) =>
+        output(
+          ctx,
+          name,
+          names.flatMap((n) => list(ctx, n) ?? []),
+        ),
+    }),
+    defineFunction({
+      name: "$arraySlice",
+      args: [arg.string(), arg.string().optional(), arg.number(), arg.number().optional()],
+      run: (ctx, name, other, start, end) => {
+        const a = list(ctx, name)
+        return a && output(ctx, other, a.slice(start, end || undefined))
+      },
+    }),
+    defineFunction({
+      name: "$arrayUnique",
+      args: [arg.string(), arg.string().optional()],
+      run: (ctx, name, other) => {
+        const a = list(ctx, name)
+        return (
+          a &&
+          output(
+            ctx,
+            other,
+            a.filter((x, i) => a.findIndex((y) => looseEquals(x, y)) === i),
+          )
+        )
+      },
+    }),
+    defineFunction({
+      name: "$arrayReverse",
+      args: [arg.string(), arg.string().optional()],
+      run: (ctx, name, other) => {
+        const a = list(ctx, name)?.toReversed()
+        if (!a) return
+        ctx.scope.set(name, a)
+        return output(ctx, other, a)
+      },
+    }),
+    defineFunction({
+      name: "$arraySort",
+      args: [arg.string(), arg.string().optional(), arg.enum(["asc", "desc"]).optional()],
+      run: (ctx, name, other, order) => {
+        const a = list(ctx, name)?.toSorted(
+          order ? (x, y) => (order === "asc" ? Number(x) - Number(y) : Number(y) - Number(x)) : undefined,
+        )
+        if (!a) return
+        ctx.scope.set(name, a)
+        return output(ctx, other, a)
+      },
+    }),
+    defineFunction({
+      name: "$arrayAdvancedSort",
+      args: [arg.string(), arg.string(), arg.string(), arg.lazy(), arg.string().optional()],
+      run: (ctx, name, first, second, code, other) => {
+        const a = list(ctx, name)
+        if (!a) return
+        const compare = (x: Value, y: Value) => {
+          ctx.scope.set(first, x)
+          ctx.scope.set(second, y)
+          return then(returned(code)(), (r) => (r instanceof Signal ? r : Number(stringify(r))))
+        }
+        return then(sortWith(a, compare), (r) => (r instanceof Signal ? r : output(ctx, other, r)))
+      },
+    }),
+    defineFunction({
+      name: "$arrayForEach",
+      args: [arg.string(), arg.string(), arg.lazy()],
+      run: (ctx, name, element, code) => walk<Result>(ctx, name, element, code, () => undefined),
     }),
     defineFunction({
       name: "$arrayMap",
-      args: [arg.array(), arg.string(), arg.lazy()],
-      run: (ctx, a, name, body) => {
+      args: [arg.string(), arg.string(), arg.lazy(), arg.string().optional()],
+      run: (ctx, name, element, code, other) => {
         const out: Value[] = []
         return then(
-          eachItem<Result>(ctx, a, name, body, (v) => out.push(v as Value)),
-          (signal) => signal ?? out,
+          walk<Value>(ctx, name, element, returned(code), (v) => void out.push(v)),
+          (signal) => signal ?? output(ctx, other, out),
         )
       },
     }),
     defineFunction({
       name: "$arrayFilter",
-      args: [arg.array(), arg.string(), arg.lazyExpr()],
-      run: (ctx, a, name, condition: LazyExpr) => {
+      args: [arg.string(), arg.string(), arg.lazyExpr(), arg.string().optional()],
+      run: (ctx, name, element, condition, other) => {
         const out: Value[] = []
         return then(
-          eachItem<boolean>(ctx, a, name, condition, (keep, item) => keep && out.push(item)),
-          (signal) => signal ?? out,
+          walk<boolean>(ctx, name, element, condition, (ok, item) => void (ok && out.push(item))),
+          (signal) => signal ?? output(ctx, other, out),
         )
       },
+    }),
+    defineFunction({
+      name: "$arrayReduce",
+      args: [arg.string(), arg.string(), arg.string(), arg.lazy(), arg.number().optional()],
+      run: (ctx, name, acc, element, code, initial) => {
+        ctx.scope.set(acc, initial ?? null)
+        return then(
+          walk<Value>(ctx, name, element, returned(code), (v) => void ctx.scope.set(acc, v)),
+          (signal) => signal ?? ctx.scope.get(acc),
+        )
+      },
+    }),
+    find("$arrayFind", false, (item) => item),
+    find("$arrayFindLast", true, (item) => item),
+    find("$arrayFindIndex", false, (_item, i) => i, -1),
+    find("$arrayFindLastIndex", true, (_item, i) => i, -1),
+    find("$arraySome", false, () => true, false),
+    find("$arrayEvery", false, () => false, true, false),
+    defineFunction({
+      name: "$advancedTextSplit",
+      args: [arg.string(), arg.string().rest()],
+      run: (_ctx, s, splits) => {
+        let text: string | undefined = s
+        for (let i = 0; i < splits.length && text !== undefined; i += 2)
+          text = text.split(splits[i] as string)[Number(splits[i + 1])]
+        return text
+      },
+    }),
+    defineFunction({
+      name: "$textSplit",
+      args: [arg.string(), arg.string()],
+      run: (ctx, s, sep) => ctx.scope.set(SPLITS, s.split(sep)),
+    }),
+    defineFunction({
+      name: "$segmentTextSplit",
+      args: [arg.string()],
+      run: (ctx, s) =>
+        ctx.scope.set(
+          SPLITS,
+          Array.from(segmenter.segment(s), (x) => x.segment),
+        ),
+    }),
+    defineFunction({ name: "$splitText", args: [arg.number()], run: (ctx, i) => list(ctx, SPLITS)?.[i] }),
+    defineFunction({ name: "$getSplitTextLength", run: (ctx) => list(ctx, SPLITS)?.length }),
+    defineFunction({
+      name: "$getTextSplitIndex",
+      args: [arg.string()],
+      run: (ctx, v) => list(ctx, SPLITS)?.findIndex((x) => looseEquals(x, v)),
+    }),
+    defineFunction({
+      name: "$splitTextJoin",
+      args: [arg.string()],
+      run: (ctx, sep) => list(ctx, SPLITS)?.map(stringify).join(sep),
     }),
   ],
 })

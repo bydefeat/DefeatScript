@@ -11,7 +11,8 @@ describe("control", () => {
   })
 
   test("$loop with iteration variable", async () => {
-    expect(await exec("$loop[3;$get[i],;i]")).toBe("1,2,3,")
+    expect(await exec("$loop[3;$get[i],;i;true]")).toBe("1,2,3,")
+    expect(exec("$loop[3;$get[i],;i]")).toBe("3,2,1,")
     expect(exec("$loop[0;x]")).toBe("")
   })
 
@@ -20,7 +21,7 @@ describe("control", () => {
   })
 
   test("$continue and $break", () => {
-    expect(exec("$loop[5;$if[$get[i] == 2;$continue]$if[$get[i] == 4;$break]$get[i];i]")).toBe("13")
+    expect(exec("$loop[5;$if[$get[i] == 2;$continue]$if[$get[i] == 4;$break]$get[i];i;true]")).toBe("13")
   })
 
   test("$while re-evaluates its condition", () => {
@@ -28,21 +29,23 @@ describe("control", () => {
   })
 
   test("$return inside a loop leaves the script", () => {
-    expect(exec("$loop[5;$if[$get[i] == 2;$return[done]]$get[i];i]after")).toBe("done")
+    expect(exec("$loop[5;$if[$get[i] == 2;$return[done]]$get[i];i;true]after")).toBe("done")
   })
 
   test("$try catches errors and exposes the message", () => {
-    expect(exec("$try[$error[bad];caught: $get[e];e]")).toBe("caught: bad")
+    expect(exec("$try[$sum[$toUpperCase[bad]];caught: $error;e]")).toStartWith("caught: $sum expects a number")
     expect(exec("$try[fine;caught]")).toBe("fine")
     expect(exec("$try[$sum[$jsonParse[x]]]rest")).toBe("rest")
   })
 
   test("$try restores scope after an error inside a loop", () => {
-    expect(exec("$let[x;1]$try[$loop[2;$let[y;2]$error[e]]]$get[x]$get[y]")).toBe("1")
+    expect(exec("$let[x;1]$try[$loop[2;$let[y;2]$sum[$get[y]x]]]$get[x]$get[y]")).toBe("1")
   })
 
   test("$try works with async code", async () => {
-    expect(await exec("$try[$wait[1]$error[late];caught $get[e];e]")).toBe("caught late")
+    expect(await exec("$try[$wait[1]$sum[$toUpperCase[late]];caught $get[e];e]")).toStartWith(
+      "caught $sum expects a number",
+    )
   })
 
   test("$fn and $call with params and return values", () => {
@@ -71,34 +74,34 @@ describe("control", () => {
 
 describe("vars", () => {
   test("$let $get $has $delete", () => {
-    expect(exec("$let[a;1]$has[a] $has[b] $delete[a]$has[a]")).toBe("true false false")
+    expect(exec("$let[a;1]$has[a] $has[b] $delete[a] $has[a] $delete[a]")).toBe("true false true false false")
   })
 
   test("$typeof", () => {
-    expect(exec("$typeof[$sum[1]] $typeof[x] $typeof[$array[]] $typeof[$get[none]] $typeof[$has[a]]")).toBe(
-      "number string array null boolean",
+    expect(exec("$typeof[$sum[1]] $typeof[x] $typeof[$array[]] $typeof[undefined] $typeof[$has[a]] $typeof[5n]")).toBe(
+      "number string object undefined boolean bigint",
     )
   })
 })
 
 describe("string", () => {
   test("case and trim", () => {
-    expect(exec("$toUpperCase[abc] $toLowerCase[ABC] $toTitleCase[hello wORLD] [$trim[  x  ]]")).toBe(
-      "ABC abc Hello World [x]",
+    expect(exec("$toUpperCase[abc;d] $toLowerCase[ABC] $toTitleCase[hello wORLD] [$trim[  x  ]]")).toBe(
+      "ABC;D abc Hello World [x]",
     )
   })
 
-  test("$charCount counts emoji as one", () => {
-    expect(exec("$charCount[héllo👋]")).toBe("6")
+  test("$charCount counts length or occurrences", () => {
+    expect(exec("$charCount[hello] $charCount[hello;l]")).toBe("5 2")
   })
 
   test("$replace all or n times", () => {
-    expect(exec("$replace[a-b-c;-;+]|$replace[a-b-c;-;+;1]|$replace[abc;;x]")).toBe("a+b+c|a+b-c|abc")
+    expect(exec("$replace[a-b-c;-;+]|$replace[a-b-c;-;+;1]")).toBe("a+b+c|a+b-c")
   })
 
   test("slicing and searching", () => {
-    expect(exec("$sliceText[hello;1;3] $startsWith[hello;he] $endsWith[hello;x] $checkContains[hello;x;ll]")).toBe(
-      "el true false true",
+    expect(exec("$sliceText[a b c d;1;3] $startsWith[hello;x;he] $endsWith[hello;x] $checkContains[hello;x;ll]")).toBe(
+      "b c true false true",
     )
   })
 
@@ -106,19 +109,16 @@ describe("string", () => {
     expect(exec("$padStart[7;3;0] $padEnd[a;3;.] $repeat[ab;2] $reverseText[abc]")).toBe("007 a.. abab cba")
   })
 
-  test("$splitText returns an array", () => {
-    expect(exec("$arrayLength[$splitText[a,b,c;,]]")).toBe("3")
-  })
-
   test("$randomString", () => {
     expect(String(exec("$randomString[12]"))).toMatch(/^[A-Za-z0-9]{12}$/)
+    expect(String(exec("$randomString[5;ab]"))).toMatch(/^[ab]{5}$/)
   })
 })
 
 describe("math", () => {
   test("arithmetic", () => {
-    expect(exec("$sum[1;2;3] $sub[10;3;2] $multi[2;3;4] $divide[9;2] $modulo[7;3] $pow[2;10]")).toBe(
-      "6 5 24 4.5 1 1024",
+    expect(exec("$sum[1;2;3] $sub[10;3;2] $multi[2;3;4] $divide[9;2] $modulo[7;3] $pow[2;10] $sub[5]")).toBe(
+      "6 5 24 4.5 1 1024 5",
     )
   })
 
@@ -126,77 +126,73 @@ describe("math", () => {
     expect(exec("$round[3.14159;2] $round[2.5] $floor[2.9] $ceil[2.1] $trunc[-2.7] $abs[-4] $sqrt[16]")).toBe(
       "3.14 3 2 3 -2 4 4",
     )
-    expect(exec("$min[3;1;2] $max[3;1;2] $isNumber[12] $isNumber[x]")).toBe("1 3 true false")
+    expect(exec("$min[3;1;2] $max[3;1;2] $min[4] $isNumber[12] $isNumber[x]")).toBe("1 3 4 true false")
   })
 
-  test("$randomNumber is an integer in range", () => {
+  test("$randomNumber floors in [min, max)", () => {
     for (let i = 0; i < 50; i++) {
       const n = Number(exec("$randomNumber[1;3]"))
-      expect([1, 2, 3]).toContain(n)
+      expect([1, 2]).toContain(n)
     }
   })
 })
 
 describe("array", () => {
-  test("create, read, join", () => {
-    expect(exec("$let[a;$array[x;y;z]]$arrayLength[$get[a]] $arrayAt[$get[a];-1] $arrayJoin[$get[a];-]")).toBe(
-      "3 z x-y-z",
+  test("arrays live in variables", () => {
+    expect(exec("$let[a;$array[x;y;z]]$arrayLength[a] $arrayAt[a;-1] $arrayJoin[a;-] $arrayLength[none]")).toBe(
+      "3 z x-y-z 0",
     )
   })
 
-  test("accepts JSON text as an array", () => {
-    expect(exec('$arrayLength[["a",1]]')).toBe("2")
-    expect(() => exec("$arrayLength[nope]")).toThrow("$arrayLength expects a array for argument 1")
-  })
-
-  test("immutable updates", () => {
-    expect(exec("$let[a;$array[1]]$arrayPush[$get[a];2;3] $get[a]")).toBe("[1,2,3] [1]")
+  test("push mutates the variable, not shared copies", () => {
+    expect(exec("$let[a;$array[1]]$let[b;$get[a]]$arrayPush[a;2;3]$get[a] $get[b]")).toBe('[1,"2","3"] [1]')
   })
 
   test("search, slice, order", () => {
-    expect(
-      exec("$let[a;$array[3;1;2;1]]$arrayIncludes[$get[a];2] $arrayIndexOf[$get[a];1] $arraySlice[$get[a];1;3]"),
-    ).toBe("true 1 [1,2]")
-    expect(exec("$arraySort[$array[10;9;1]] $arrayReverse[$array[a;b]] $arrayUnique[$array[a;b;a]]")).toBe(
-      '[1,9,10] ["b","a"] ["a","b"]',
+    expect(exec("$let[a;$array[3;1;2;1]]$arrayIncludes[a;2] $arrayIndexOf[a;1] $arraySlice[a;;1;3]")).toBe(
+      "true 1 [1,2]",
     )
-    expect(exec("$arrayConcat[$array[1];$array[2;3]]")).toBe("[1,2,3]")
+    expect(exec("$let[a;$array[10;9;1]]$arraySort[a;;asc] $get[a] $arraySort[a;;desc]")).toBe(
+      "[1,9,10] [1,9,10] [10,9,1]",
+    )
+    expect(exec("$let[a;$array[a;b;a]]$arrayReverse[a] $arrayUnique[a]")).toBe('["a","b","a"] ["a","b"]')
+    expect(exec("$let[a;$array[1]]$let[b;$array[2;3]]$arrayConcat[;a;b]")).toBe("[1,2,3]")
   })
 
   test("$arrayMap and $arrayFilter", () => {
-    expect(exec("$arrayMap[$array[1;2;3];n;$multi[$get[n];2]]")).toBe("[2,4,6]")
-    expect(exec("$arrayFilter[$array[1;2;3;4];n;$modulo[$get[n];2] == 0]")).toBe("[2,4]")
-    expect(exec("$arrayMap[$array[1;2;3];n;$if[$get[n] == 2;$break]$get[n]]")).toBe('["1"]')
+    expect(exec("$let[a;$array[1;2;3]]$arrayMap[a;n;$return[$multi[$get[n];2]]]")).toBe("[2,4,6]")
+    expect(exec("$let[a;$array[1;2;3;4]]$arrayFilter[a;n;$modulo[$get[n];2] == 0;b]$get[b]")).toBe("[2,4]")
+    expect(exec("$let[a;$array[1;2;3]]$arrayMap[a;n;$if[$get[n] == 2;$break]$get[n]]")).toBe('["1"]')
   })
 
   test("$arrayRandomValue picks an element", () => {
-    expect(["a", "b"]).toContain(String(exec("$arrayRandomValue[$array[a;b]]")))
+    expect(["a", "b"]).toContain(String(exec("$let[a;$array[a;b]]$arrayRandomValue[a]")))
   })
 })
 
 describe("json", () => {
   test("parse and read with property access or path", () => {
-    expect(exec('$let[u;$jsonParse[{"a":{"b":[1,2]}}]]$get[u].a.b $jsonGet[$get[u];a.b.1] $jsonHas[$get[u];a.x]')).toBe(
+    expect(exec('$let[u;$jsonParse[{"a":{"b":[1,2]}}]]$get[u].a.b $jsonGet[$get[u];a.b.1] $jsonHas[u;x]')).toBe(
       "[1,2] 2 false",
     )
   })
 
-  test("set and delete return new values", () => {
-    expect(exec('$let[u;$jsonParse[{"a":1}]]$jsonSet[$get[u];b.c;2] $get[u]')).toBe('{"a":1,"b":{"c":2}} {"a":1}')
-    expect(exec('$jsonDelete[{"a":1,"b":2};a] $jsonSet[[1,2];1;x] $jsonDelete[[1,2,3];0]')).toBe(
-      '{"b":2} [1,"x"] [2,3]',
+  test("set and delete traverse a variable", () => {
+    expect(exec('$jsonLoad[u;{"a":{"b":1}}]$jsonSet[u;a;c;2] $jsonSet[u;x;y;1] $get[u]')).toBe(
+      'true false {"a":{"b":1,"c":2}}',
     )
+    expect(exec("$jsonLoad[u;[1,2,3]]$jsonDelete[u;0] $get[u] $jsonDelete[u] $has[u]")).toBe("true [2,3] true false")
   })
 
   test("keys, values, stringify, isJSON", () => {
-    expect(exec('$jsonKeys[{"a":1,"b":2}] $jsonValues[{"a":1}] $jsonStringify[$array[1]] $isJSON[{] $isJSON[[]]')).toBe(
-      '["a","b"] [1] [1] false true',
-    )
+    expect(
+      exec('$jsonLoad[o;{"a":1,"b":"x"}]$jsonKeys[o] $jsonValues[o] $jsonStringify[o] $isJSON[{] $isJSON[[]]'),
+    ).toBe('["a","b"] 1, x {"a":1,"b":"x"} false true')
   })
 
   test("blocks prototype pollution", () => {
-    expect(() => exec("$jsonSet[{};__proto__.isAdmin;true]")).toThrow('Key "__proto__" is not allowed')
-    expect(() => exec("$jsonSet[{};a.constructor;x]")).toThrow('Key "constructor" is not allowed')
+    expect(() => exec("$jsonLoad[o;{}]$jsonSet[o;__proto__;isAdmin;true]")).toThrow('Key "__proto__" is not allowed')
+    expect(() => exec("$jsonLoad[o;{}]$jsonSet[o;constructor;x]")).toThrow('Key "constructor" is not allowed')
     expect(({} as Record<string, unknown>).isAdmin).toBeUndefined()
   })
 

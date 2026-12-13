@@ -1,7 +1,20 @@
-import { arg, defineFunction, defineModule } from "@/core/define"
+import { arg, defineFunction, defineModule, type Lazy, type LazyExpr } from "@/core/define"
 import { type Ctx, type MaybePromise, type Result, repeat, Signal, then } from "@/core/runtime/run"
-import { stringify } from "@/core/runtime/value"
+import { Scope } from "@/core/runtime/scope"
+import { stringify, type Value } from "@/core/runtime/value"
 import { DefeatError } from "@/core/syntax/ast"
+
+const restoring = (body: () => MaybePromise<Result>, restore: () => void): MaybePromise<Result> => {
+  try {
+    const r = body()
+    if (r instanceof Promise) return r.finally(restore)
+    restore()
+    return r
+  } catch (e) {
+    restore()
+    throw e
+  }
+}
 
 const iterate = (
   ctx: Ctx,
@@ -35,6 +48,8 @@ const iterate = (
   )
 }
 
+const errors = new WeakMap<Ctx, string>()
+
 const catchError = (
   ctx: Ctx,
   attempt: () => MaybePromise<Result>,
@@ -46,7 +61,12 @@ const catchError = (
     if (!(e instanceof DefeatError)) throw e
     ctx.scope = scope
     ctx.depth = depth
-    return onError(e)
+    const prev = errors.get(ctx)
+    errors.set(ctx, e.message)
+    return restoring(
+      () => onError(e),
+      () => (prev === undefined ? errors.delete(ctx) : errors.set(ctx, prev)),
+    )
   }
   try {
     const r = attempt()
@@ -56,25 +76,189 @@ const catchError = (
   }
 }
 
+const swap = <T extends object>(map: WeakMap<Ctx, T>, ctx: Ctx, value: T | undefined) => {
+  const prev = map.get(ctx)
+  if (value) map.set(ctx, value)
+  else map.delete(ctx)
+  return () => (prev ? map.set(ctx, prev) : map.delete(ctx))
+}
+
+const chains = new WeakMap<Ctx, { done: boolean }>()
+
+const branch = (ctx: Ctx, code: Lazy | undefined): MaybePromise<Result> =>
+  code ? restoring(code, swap(chains, ctx, undefined)) : ""
+
+const decide = (ctx: Ctx, condition: LazyExpr | undefined, yes: Lazy, no?: Lazy): MaybePromise<Result> => {
+  const chain = chains.get(ctx)
+  if (chain?.done) return ""
+  return then(condition ? condition() : false, (c) => {
+    if (c instanceof Signal) return c
+    if (chain && (c || no)) chain.done = true
+    return branch(ctx, c ? yes : no)
+  })
+}
+
+const trimmed = (r: Result): Result => (typeof r === "string" ? r.trim() : r)
+
+const switches = new WeakMap<Ctx, { value: string; done: boolean; fallback?: Lazy }>()
+
+const callLocal = (ctx: Ctx, name: string, values: readonly Value[], strict: boolean): MaybePromise<Result> => {
+  const fn = ctx.functions.get(name)
+  if (!fn) throw new DefeatError(`Function "${name}" is not defined, define it with $localFunction first`)
+  if (strict && values.length < fn.params.length)
+    throw new DefeatError(`Local function ${name} needs ${fn.params.length} argument(s), got ${values.length}`)
+  if (ctx.depth >= ctx.limits.maxDepth) throw new DefeatError(`Call depth limit of ${ctx.limits.maxDepth} exceeded`)
+  const outer = ctx.scope
+  ctx.scope = fn.scope.child()
+  for (const [i, p] of fn.params.entries()) ctx.scope.set(p, values[i] ?? null)
+  ctx.depth++
+  return then(fn.body(), (r): Result => {
+    ctx.scope = outer
+    ctx.depth--
+    if (!(r instanceof Signal)) return r
+    if (r.type === "return") return r.value
+    return r.type === "stop" ? r : ""
+  })
+}
+
+const define = (name: string) =>
+  defineFunction({
+    name,
+    args: [arg.string(), arg.lazy(), arg.string().rest().optional()],
+    run: (ctx, fn, body, params) => {
+      ctx.functions.set(fn, { params, body, scope: ctx.scope })
+    },
+  })
+
+const call = (name: string, strict: boolean) =>
+  defineFunction({
+    name,
+    args: [arg.string(), arg.any().rest().optional()],
+    run: (ctx, fn, values) => callLocal(ctx, fn, values, strict),
+  })
+
+const extras = (ctx: Ctx) => (ctx.data.extras ?? null) as Value
+
+const bar = (
+  current: number,
+  max: number,
+  len: number,
+  fill: string,
+  empty: string,
+  round: boolean,
+  ends: string[],
+) => {
+  const [fillStart = "", fillEnd = "", emptyStart = "", emptyEnd = ""] = ends
+  let full = Math[round ? "round" : "trunc"]((Math.min(Math.max(current, 0), max) / max) * len)
+  let rest = len - full
+  let start = ""
+  let end = ""
+  if (len > 1) {
+    if (full > 0) start = fillStart
+    else if (rest > 0) start = emptyStart
+    end = rest > 0 ? emptyEnd : fillEnd
+    if (full > 0 && rest > 0) {
+      full -= start ? 1 : 0
+      rest -= end ? 1 : 0
+    } else if (full > 0) full -= (start ? 1 : 0) + (end ? 1 : 0)
+    else rest -= (start ? 1 : 0) + (end ? 1 : 0)
+  }
+  return start + fill.repeat(Math.max(full, 0)) + empty.repeat(Math.max(rest, 0)) + end
+}
+
 export default defineModule({
   name: "control",
   functions: [
     defineFunction({
       name: "$if",
-      args: [arg.expr(), arg.lazy(), arg.lazy().optional()],
-      run: (_ctx, condition, yes, no) => (condition ? yes() : (no?.() ?? "")),
+      args: [arg.lazyExpr().optional(), arg.lazy(), arg.lazy().optional()],
+      run: (ctx, condition, yes, no) => decide(ctx, condition, yes, no),
     }),
-    defineFunction({ name: "$c", ignoreArgs: true, run: () => "" }),
+    defineFunction({
+      name: "$elseIf",
+      args: [arg.lazyExpr().optional(), arg.lazy()],
+      run: (ctx, condition, yes) => decide(ctx, condition, yes),
+    }),
+    defineFunction({
+      name: "$else",
+      args: [arg.lazy()],
+      run: (ctx, code) => {
+        const chain = chains.get(ctx)
+        if (chain?.done) return ""
+        if (chain) chain.done = true
+        return branch(ctx, code)
+      },
+    }),
+    defineFunction({
+      name: "$ifx",
+      args: [arg.lazy()],
+      run: (ctx, block) => then(restoring(block, swap(chains, ctx, { done: false })), trimmed),
+    }),
+    defineFunction({
+      name: "$switch",
+      args: [arg.string(), arg.lazy()],
+      run: (ctx, value, cases) => {
+        const state: { value: string; done: boolean; fallback?: Lazy } = { value, done: false }
+        return then(restoring(cases, swap(switches, ctx, state)), (r) =>
+          r instanceof Signal || state.done || !state.fallback ? trimmed(r) : state.fallback(),
+        )
+      },
+    }),
+    defineFunction({
+      name: "$case",
+      args: [arg.string(), arg.lazy()],
+      run: (ctx, value, code) => {
+        const state = switches.get(ctx)
+        if (!state) return code()
+        if (state.done) return ""
+        if (value === "default") {
+          state.fallback = code
+          return ""
+        }
+        if (value !== state.value) return ""
+        state.done = true
+        return restoring(code, swap(switches, ctx, undefined))
+      },
+    }),
+    defineFunction({
+      name: "$default",
+      args: [arg.string(), arg.string()],
+      run: (_ctx, left, right) => left || right,
+    }),
+    defineFunction({
+      name: "$scope",
+      args: [arg.lazy(), arg.bool().optional()],
+      run: (ctx, code, sync) => {
+        if (sync) return code()
+        const outer = ctx.scope
+        const functions = new Map(ctx.functions)
+        ctx.scope = outer.snapshot()
+        return restoring(code, () => {
+          ctx.scope = outer
+          ctx.functions.clear()
+          for (const [k, v] of functions) ctx.functions.set(k, v)
+        })
+      },
+    }),
+    defineFunction({ name: "$c", ignoreArgs: true, args: [arg.string().rest()], run: () => "" }),
+    defineFunction({
+      name: "$escapeCode",
+      ignoreArgs: true,
+      args: [arg.string()],
+      run: (_ctx, raw?: string) => (raw ? raw.slice(raw.indexOf("[") + 1, raw.lastIndexOf("]")) : ""),
+    }),
     defineFunction({
       name: "$loop",
-      args: [arg.number(), arg.lazy(), arg.string().optional()],
-      run: (ctx, times, body, name) =>
-        iterate(
+      args: [arg.number(), arg.lazy(), arg.string().optional(), arg.bool().optional()],
+      run: (ctx, times, body, name, asc) => {
+        const up = asc || times === -1
+        return iterate(
           ctx,
-          (i) => i < times,
+          (i) => times === -1 || i < times,
           body,
-          (i) => name && ctx.scope.set(name, i + 1),
-        ),
+          (i) => name && ctx.scope.set(name, up ? i + 1 : times - i),
+        )
+      },
     }),
     defineFunction({
       name: "$while",
@@ -92,16 +276,25 @@ export default defineModule({
     defineFunction({ name: "$stop", run: () => new Signal("stop") }),
     defineFunction({
       name: "$return",
+      brackets: false,
       args: [arg.any().optional()],
-      run: (_ctx, value) => new Signal("return", value ?? null),
+      run: (_ctx, value) => new Signal("return", value ?? ""),
     }),
+    defineFunction({ name: "$error", run: (ctx) => errors.get(ctx) ?? extras(ctx) }),
+    defineFunction({ name: "$debug", run: (ctx) => extras(ctx) }),
     defineFunction({
-      name: "$error",
-      args: [arg.string()],
-      run: (_ctx, message) => {
-        throw new DefeatError(message)
+      name: "$disableConsoleErrors",
+      run: (ctx) => {
+        ctx.data.disableConsoleErrors = true
       },
     }),
+    defineFunction({
+      name: "$enableConsoleErrors",
+      run: (ctx) => {
+        ctx.data.disableConsoleErrors = false
+      },
+    }),
+    defineFunction({ name: "$djsVersion", run: () => "10" }),
     defineFunction({
       name: "$try",
       args: [arg.lazy(), arg.lazy().optional(), arg.string().optional()],
@@ -121,32 +314,47 @@ export default defineModule({
         return ""
       },
     }),
+    define("$fn"),
+    define("$localFunction"),
+    call("$call", false),
+    call("$callLocalFunction", true),
     defineFunction({
-      name: "$fn",
-      args: [arg.string(), arg.lazy(), arg.string().rest().optional()],
-      run: (ctx, name, body, params) => {
-        ctx.functions.set(name, { params, body, scope: ctx.scope })
-      },
+      name: "$bar",
+      args: [
+        arg.number(),
+        arg.number(),
+        arg.number().optional(),
+        arg.string().optional(),
+        arg.string().optional(),
+        arg.bool().optional(),
+        arg.string().optional(),
+        arg.string().optional(),
+        arg.string().optional(),
+        arg.string().optional(),
+      ],
+      run: (_ctx, current, max, len, fill, empty, trunc, ...ends) =>
+        bar(
+          current,
+          max,
+          len ?? 10,
+          fill ?? "█",
+          empty ?? "▒",
+          !trunc,
+          ends.map((e) => e ?? ""),
+        ),
     }),
     defineFunction({
-      name: "$call",
-      args: [arg.string(), arg.any().rest().optional()],
-      run: (ctx, name, values) => {
-        const fn = ctx.functions.get(name)
-        if (!fn) throw new DefeatError(`Function "${name}" is not defined, define it with $fn first`)
-        if (ctx.depth >= ctx.limits.maxDepth)
-          throw new DefeatError(`Call depth limit of ${ctx.limits.maxDepth} exceeded`)
-        const outer = ctx.scope
-        ctx.scope = fn.scope.child()
-        for (const [i, p] of fn.params.entries()) ctx.scope.set(p, values[i] ?? null)
-        ctx.depth++
-        return then(fn.body(), (r): Result => {
-          ctx.scope = outer
-          ctx.depth--
-          if (!(r instanceof Signal)) return r
-          if (r.type === "return") return r.value
-          return r.type === "stop" ? r : ""
-        })
+      name: "$advancedBar",
+      args: [arg.number(), arg.number(), arg.number().optional(), arg.string().rest()],
+      run: (_ctx, current, max, len, values) => {
+        const count = len || 10
+        const portion = max / count
+        let out = ""
+        for (let i = 0; i < count; i++, current -= portion) {
+          const diff = Math.max(current, 0) / portion
+          out += values.find((_, j) => diff <= (j + 1) / values.length) ?? values.at(-1) ?? ""
+        }
+        return out
       },
     }),
   ],

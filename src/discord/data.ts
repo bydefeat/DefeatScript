@@ -14,6 +14,7 @@ export interface DiscordData {
   interaction?: unknown
   command?: Command
   args: string[]
+  extras?: unknown
 }
 
 export const discord = (ctx: Ctx): DiscordData => ctx.data as unknown as DiscordData
@@ -52,5 +53,7 @@ export const contextUser = (ctx: Ctx, fn: string, id?: string): string => {
   return user
 }
 
-export const auditReason = (reason: string | undefined) =>
-  reason ? { "X-Audit-Log-Reason": encodeURIComponent(reason) } : undefined
+export const auditReason = (reason: string | undefined, ctx?: Ctx) => {
+  const text = reason || (ctx?.data as { auditReason?: string } | undefined)?.auditReason
+  return text ? { "X-Audit-Log-Reason": encodeURIComponent(text) } : undefined
+}
