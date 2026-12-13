@@ -98,6 +98,21 @@ const table = {
   subscriptionUpdate: ["SUBSCRIPTION_UPDATE", 0],
   subscriptionDelete: ["SUBSCRIPTION_DELETE", 0],
   interactionCreate: ["INTERACTION_CREATE", 0],
+  shardReady: [null, 0],
+  shardDisconnect: [null, 0],
+  shardReconnecting: [null, 0],
+  shardError: [null, 0],
+  debug: [null, 0],
+  error: [null, 0],
+  guildAvailable: [null, I.Guilds],
+  guildUnavailable: [null, I.Guilds],
+  guildMemberAvailable: [null, I.GuildMembers],
+  emojiCreate: [null, I.GuildExpressions],
+  emojiUpdate: [null, I.GuildExpressions],
+  emojiDelete: [null, I.GuildExpressions],
+  stickerCreate: [null, I.GuildExpressions],
+  stickerUpdate: [null, I.GuildExpressions],
+  stickerDelete: [null, I.GuildExpressions],
 } as const
 
 export type EventName = keyof typeof table
@@ -107,5 +122,5 @@ export const events = Object.fromEntries(
 ) as { [K in EventName]: { dispatch: (typeof table)[K][0]; intents: number } }
 
 export const eventByDispatch = new Map<string, EventName>(
-  Object.entries(table).map(([name, [dispatch]]) => [dispatch, name as EventName]),
+  Object.entries(table).flatMap(([name, [dispatch]]) => (dispatch ? [[dispatch, name as EventName] as const] : [])),
 )

@@ -1,4 +1,5 @@
 import type { APIChannel, APIGuild, APIRole, APIUser } from "discord-api-types/v10"
+import type { EventName } from "@/discord/events"
 
 type Id = { id: string }
 type CachedGuild = APIGuild & { channels?: APIChannel[]; member_count?: number }
@@ -7,6 +8,77 @@ export class Cache {
   readonly guilds = new Map<string, CachedGuild>()
   readonly channels = new Map<string, APIChannel & { guild_id?: string }>()
   readonly users = new Map<string, APIUser>()
+  private readonly loading = new Set<string>()
+  private readonly unavailable = new Set<string>()
+
+  previous(event: string, data: unknown): unknown {
+    const d = data as Record<string, unknown> & Id
+    switch (event) {
+      case "GUILD_UPDATE":
+      case "GUILD_DELETE":
+        return this.guilds.get(d.id)
+      case "CHANNEL_UPDATE":
+      case "CHANNEL_DELETE":
+      case "THREAD_UPDATE":
+      case "THREAD_DELETE":
+        return this.channels.get(d.id)
+      case "GUILD_ROLE_UPDATE":
+      case "GUILD_ROLE_DELETE": {
+        const id = (d.role as Id | undefined)?.id ?? (d.role_id as string)
+        return this.guilds.get(d.guild_id as string)?.roles.find((r) => r.id === id)
+      }
+      case "USER_UPDATE":
+        return this.users.get(d.id)
+    }
+    return undefined
+  }
+
+  derive(event: string, data: unknown): { derived: [EventName, unknown, unknown][]; suppress: boolean } {
+    const d = data as Record<string, unknown> & Id
+    const derived: [EventName, unknown, unknown][] = []
+    switch (event) {
+      case "READY":
+        for (const g of (d.guilds as Id[] | undefined) ?? []) this.loading.add(g.id)
+        break
+      case "GUILD_CREATE":
+        if (this.loading.delete(d.id)) return { derived, suppress: true }
+        if (this.unavailable.delete(d.id)) return { derived: [["guildAvailable", data, undefined]], suppress: true }
+        break
+      case "GUILD_DELETE":
+        if (d.unavailable) {
+          this.unavailable.add(d.id)
+          return { derived: [["guildUnavailable", data, this.guilds.get(d.id)]], suppress: true }
+        }
+        break
+      case "GUILD_EMOJIS_UPDATE":
+        this.diff(derived, d.guild_id as string, "emojis", d.emojis as Id[], "emoji")
+        break
+      case "GUILD_STICKERS_UPDATE":
+        this.diff(derived, d.guild_id as string, "stickers", d.stickers as Id[], "sticker")
+        break
+    }
+    return { derived, suppress: false }
+  }
+
+  private diff(
+    out: [EventName, unknown, unknown][],
+    guildId: string,
+    key: "emojis" | "stickers",
+    next: Id[],
+    prefix: "emoji" | "sticker",
+  ): void {
+    const guild = this.guilds.get(guildId) as unknown as Record<string, Id[] | undefined> | undefined
+    const before = new Map((guild?.[key] ?? []).map((x) => [x.id, x]))
+    for (const item of next) {
+      const old = before.get(item.id)
+      const payload = { ...item, guild_id: guildId }
+      if (!old) out.push([`${prefix}Create`, payload, undefined])
+      else if (JSON.stringify(old) !== JSON.stringify(item))
+        out.push([`${prefix}Update`, payload, { ...old, guild_id: guildId }])
+      before.delete(item.id)
+    }
+    for (const old of before.values()) out.push([`${prefix}Delete`, { ...old, guild_id: guildId }, undefined])
+  }
 
   update(event: string, data: unknown): void {
     const d = data as Record<string, unknown> & Id
@@ -55,6 +127,13 @@ export class Cache {
       case "USER_UPDATE":
         this.users.set(d.id, d as unknown as APIUser)
         return
+      case "GUILD_EMOJIS_UPDATE":
+      case "GUILD_STICKERS_UPDATE": {
+        const guild = this.guilds.get(d.guild_id as string) as unknown as Record<string, unknown> | undefined
+        const key = event === "GUILD_EMOJIS_UPDATE" ? "emojis" : "stickers"
+        if (guild) guild[key] = d[key]
+        return
+      }
     }
   }
 }

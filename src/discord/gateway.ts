@@ -9,6 +9,7 @@ export interface GatewayOptions {
   url: string
   onDispatch: (event: string, data: unknown) => void
   onError: (error: Error) => void
+  onLifecycle?: (event: "shardDisconnect" | "shardReconnecting" | "shardError" | "debug", data: unknown) => void
   reconnectDelay?: number
 }
 
@@ -36,6 +37,8 @@ export class Gateway {
     url.searchParams.set("encoding", "json")
     const ws = new WebSocket(url)
     this.ws = ws
+    this.options.onLifecycle?.("debug", `Connecting to ${url.host}${resume ? " (resume)" : ""}`)
+    ws.onerror = () => this.options.onLifecycle?.("shardError", { shardId: 0, error: "WebSocket error" })
     ws.onmessage = (e) => this.onPayload(JSON.parse(String(e.data)) as GatewayReceivePayload, resume)
     ws.onclose = (e) => {
       if (this.ws === ws) this.onClose(e.code)
@@ -121,6 +124,7 @@ export class Gateway {
   }
 
   private reconnect(resume: boolean): void {
+    this.options.onLifecycle?.("shardReconnecting", { shardId: 0 })
     this.stopHeartbeat()
     const old = this.ws
     this.ws = undefined
@@ -131,6 +135,7 @@ export class Gateway {
   private onClose(code: number): void {
     this.stopHeartbeat()
     if (this.destroyed) return
+    this.options.onLifecycle?.("shardDisconnect", { shardId: 0, code })
     if (FATAL_CLOSE_CODES.has(code)) {
       this.options.onError(new Error(`Gateway closed with code ${code}`))
       return

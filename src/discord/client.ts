@@ -84,6 +84,7 @@ export class DefeatClient {
         url,
         reconnectDelay: this.options.reconnectDelay,
         onError: (error) => (ready ? this.report(error) : reject(error)),
+        onLifecycle: (event, data) => this.runAll(event, { args: [], event: data }),
         onDispatch: (event, data) => {
           if (event === "READY") {
             this.user = (data as GatewayReadyDispatchData).user
@@ -114,6 +115,10 @@ export class DefeatClient {
   private report(error: unknown): void {
     if (this.options.onError) this.options.onError(error)
     else console.error(error)
+    if (this.commands.some((c) => c.type === "error")) {
+      const message = error instanceof Error ? error.message : String(error)
+      for (const c of this.commands) if (c.type === "error") this.run(c, { args: [], event: { message } })
+    }
   }
 
   async fetchUser(id: string): Promise<APIUser> {
@@ -141,16 +146,23 @@ export class DefeatClient {
   }
 
   private dispatch(event: string, data: unknown): void {
+    const old = this.cache.previous(event, data)
+    const { derived, suppress } = this.cache.derive(event, data)
     this.cache.update(event, data)
+    for (const [name, payload, before] of derived) this.runAll(name, { args: [], event: payload, old: before })
+    if (event === "READY") this.runAll("shardReady", { args: [], event: { shardId: 0 } })
     const name = eventByDispatch.get(event)
-    if (!name) return
+    if (!name || suppress) return
     if (name === "messageCreate") {
       this.onMessage(data as APIMessage)
       return
     }
-    if (name === "interactionCreate") handleInteraction(this, data)
+    if (name === "interactionCreate") {
+      handleInteraction(this, data)
+      return
+    }
     const message = name === "messageUpdate" && (data as APIMessage).author ? (data as APIMessage) : undefined
-    this.runAll(name, { args: [], event: data, message })
+    this.runAll(name, { args: [], event: data, message, old })
   }
 
   private onMessage(message: APIMessage): void {
@@ -168,10 +180,14 @@ export class DefeatClient {
   }
 
   private runAll(type: EventName, data: Omit<DiscordData, "client" | "container">): void {
-    for (const c of this.commands) if (c.type === type) this.execute(c, data)
+    for (const c of this.commands) if (c.type === type) this.execute(c, data, type !== "error")
   }
 
-  async execute(c: CompiledCommand, data: Omit<DiscordData, "client" | "container">): Promise<void> {
+  private run(c: CompiledCommand, data: Omit<DiscordData, "client" | "container">): void {
+    this.execute(c, data, false)
+  }
+
+  async execute(c: CompiledCommand, data: Omit<DiscordData, "client" | "container">, report = true): Promise<void> {
     const container = new Container()
     try {
       const output = await run(c.program, {
@@ -183,7 +199,8 @@ export class DefeatClient {
       const payload = container.payload(channel === data.message?.channel_id ? data.message.id : undefined)
       if (payload) await this.rest.request("POST", `/channels/${channel}/messages`, payload, undefined, container.files)
     } catch (e) {
-      this.report(e)
+      if (report) this.report(e)
+      else console.error(e)
     }
   }
 }
