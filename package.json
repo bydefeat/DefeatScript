@@ -31,7 +31,9 @@
     "build": "rm -rf dist && bun build src/index.ts src/core/index.ts --root src --outdir dist --target node --format esm --splitting && tsc -p tsconfig.build.json && bun scripts/alias-dts.ts",
     "smoke": "node examples/smoke.mjs"
   },
-  "dependencies": {},
+  "dependencies": {
+    "discord-api-types": "^0.38.63"
+  },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
     "@types/bun": "^1.4.5",

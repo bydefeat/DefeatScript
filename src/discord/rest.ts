@@ -1,0 +1,86 @@
+export class DiscordAPIError extends Error {
+  readonly status: number
+  readonly code: number | undefined
+
+  constructor(status: number, message: string, code?: number) {
+    super(`Discord API ${status}: ${message}`)
+    this.name = "DiscordAPIError"
+    this.status = status
+    this.code = code
+  }
+}
+
+interface Bucket {
+  remaining: number
+  resetAt: number
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+export const routeKey = (method: string, path: string) =>
+  `${method} ${path.replace(/(?<!\/(?:channels|guilds|webhooks))\/\d{16,20}/g, "/:id")}`
+
+export class Rest {
+  private readonly token: string
+  private readonly api: string
+  private readonly queues = new Map<string, Promise<unknown>>()
+  private readonly buckets = new Map<string, Bucket>()
+  private globalUntil = 0
+
+  constructor(token: string, api = "https://discord.com/api/v10") {
+    this.token = token
+    this.api = api
+  }
+
+  request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const key = routeKey(method, path)
+    const previous = this.queues.get(key) ?? Promise.resolve()
+    const next = previous.then(
+      () => this.send<T>(key, method, path, body, 0),
+      () => this.send<T>(key, method, path, body, 0),
+    )
+    this.queues.set(key, next)
+    const cleanup = () => {
+      if (this.queues.get(key) === next) this.queues.delete(key)
+    }
+    next.then(cleanup, cleanup)
+    return next
+  }
+
+  private async send<T>(key: string, method: string, path: string, body: unknown, attempt: number): Promise<T> {
+    const bucket = this.buckets.get(key)
+    const waitUntil = Math.max(this.globalUntil, bucket && bucket.remaining <= 0 ? bucket.resetAt : 0)
+    if (waitUntil > Date.now()) await sleep(waitUntil - Date.now())
+
+    const res = await fetch(this.api + path, {
+      method,
+      headers: {
+        Authorization: `Bot ${this.token}`,
+        "User-Agent": "DiscordBot (https://github.com/bydefeat/DefeatScript, 0.0.0)",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+
+    const remaining = res.headers.get("x-ratelimit-remaining")
+    const resetAfter = res.headers.get("x-ratelimit-reset-after")
+    if (remaining !== null && resetAfter !== null) {
+      this.buckets.set(key, { remaining: Number(remaining), resetAt: Date.now() + Number(resetAfter) * 1000 })
+    }
+
+    if (res.status === 429) {
+      const data = (await res.json().catch(() => ({}))) as { retry_after?: number; global?: boolean }
+      const ms = (data.retry_after ?? 1) * 1000
+      if (data.global) this.globalUntil = Date.now() + ms
+      if (attempt >= 3) throw new DiscordAPIError(429, "Too many requests")
+      await sleep(ms)
+      return this.send(key, method, path, body, attempt + 1)
+    }
+
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { message?: string; code?: number }
+      throw new DiscordAPIError(res.status, data.message ?? res.statusText, data.code)
+    }
+    return (res.status === 204 ? undefined : await res.json()) as T
+  }
+}
