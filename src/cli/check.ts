@@ -56,7 +56,6 @@ export interface Diagnostic extends Position {
   command?: string
 }
 
-
 export async function checkFiles(targets: string[], options: CheckOptions = {}) {
   const reg = registry()
   const errors: Diagnostic[] = []

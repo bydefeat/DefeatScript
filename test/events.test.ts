@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { defineFunction } from "@/core"
 import { discord as data } from "@/discord/data"
+import { memoryStore } from "@/store"
 import { reply, start, waitFor } from "@/test/harness"
 
 const seen: { type: string; event: unknown; old: unknown }[] = []
@@ -121,4 +122,25 @@ describe("extensions", () => {
     expect((await reply(discord, "!p"))?.content).toBe("probed")
     expect(raw).toContain("READY")
   })
+})
+
+test("extensions can provide the store, replace built-ins and declare events fired with emit", async () => {
+  const store = memoryStore()
+  const extension = {
+    name: "db",
+    store,
+    events: ["variableUpdate"],
+    functions: [defineFunction({ name: "$ping", args: [], run: () => "replaced" })],
+  }
+  const { discord, client } = await start(
+    [
+      { name: "p", code: "$ping" },
+      { type: "variableUpdate", code: "$sendMessage[200;changed $event]" },
+    ],
+    { extensions: [extension] } as never,
+  )
+  expect(client.store).toBe(store)
+  expect((await reply(discord, "!p"))?.content).toBe("replaced")
+  client.emit("variableUpdate", { event: "coins" })
+  await waitFor(() => discord.requests.some((r) => (r.body as { content?: string })?.content === "changed coins"))
 })

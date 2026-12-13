@@ -127,6 +127,11 @@ export class Registry {
     return this
   }
 
+  replace(...items: (FunctionDef | Module)[]): this {
+    for (const item of items) for (const fn of "functions" in item ? item.functions : [item]) this.fns.delete(fn.name)
+    return this.add(...items)
+  }
+
   get(name: string): FunctionDef | undefined {
     return this.fns.get(name)
   }

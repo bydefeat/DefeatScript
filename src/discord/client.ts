@@ -25,6 +25,8 @@ import { memoryStore, type Store } from "@/store"
 export interface Extension {
   name: string
   functions?: (FunctionDef | Module)[]
+  events?: string[]
+  store?: Store
   setup?: (client: DefeatClient) => void | Promise<void>
 }
 
@@ -61,6 +63,7 @@ export class DefeatClient {
   readonly cache = new Cache()
   readonly commands: CompiledCommand[] = []
   readonly listeners = new Set<DispatchListener>()
+  private readonly customEvents: Set<string>
   private readonly prefixes: (string | Program)[]
   user?: APIUser
   readyAt?: number
@@ -70,14 +73,12 @@ export class DefeatClient {
   constructor(options: ClientOptions) {
     this.options = options
     const extensions = options.extensions ?? []
-    this.registry = new Registry(
-      ...stdlib,
-      ...builtinModules,
-      ...extensions.flatMap((e) => e.functions ?? []),
-      ...(options.functions ?? []),
-    )
+    this.registry = new Registry(...stdlib, ...builtinModules)
+      .replace(...extensions.flatMap((e) => e.functions ?? []))
+      .add(...(options.functions ?? []))
+    this.customEvents = new Set(extensions.flatMap((e) => e.events ?? []))
     this.rest = new Rest(options.token, options.api)
-    this.store = options.store ?? memoryStore()
+    this.store = options.store ?? extensions.find((e) => e.store)?.store ?? memoryStore()
     this.prefixes = (options.prefixes ?? []).map((p) =>
       p.includes("$") ? compile(p, this.registry, { allowUnsafe: options.allowUnsafe }) : p,
     )
@@ -101,7 +102,7 @@ export class DefeatClient {
     for (const command of commands) {
       try {
         const type = command.type ?? "messageCreate"
-        if (!(type in events)) throw new Error(`unknown command type "${type}"`)
+        if (!(type in events) && !this.customEvents.has(type)) throw new Error(`unknown command type "${type}"`)
         const names = [command.name, ...(command.aliases ?? [])]
           .filter((n) => n !== undefined)
           .map((n) => n.toLowerCase())
@@ -168,7 +169,7 @@ export class DefeatClient {
 
   private intents(): number {
     let bits: number = Intents.Guilds | Intents.GuildVoiceStates
-    for (const c of this.commands) bits |= events[c.type].intents
+    for (const c of this.commands) bits |= events[c.type as EventName]?.intents ?? 0
     return bits
   }
 
@@ -278,7 +279,11 @@ export class DefeatClient {
     }
   }
 
-  private runAll(type: EventName, data: Omit<DiscordData, "client" | "container">): void {
+  emit(type: string, data: Omit<DiscordData, "client" | "container" | "args"> & { args?: string[] } = {}): void {
+    this.runAll(type, { args: [], ...data })
+  }
+
+  private runAll(type: string, data: Omit<DiscordData, "client" | "container">): void {
     for (const c of this.commands) if (c.type === type) this.execute(c, data, type !== "error")
   }
 

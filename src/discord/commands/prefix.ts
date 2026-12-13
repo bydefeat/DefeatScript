@@ -4,7 +4,7 @@ import type { EventName } from "@/discord/events"
 export interface Command {
   name?: string
   aliases?: string[]
-  type?: EventName
+  type?: EventName | (string & {})
   code: string
   allowBots?: boolean
   guildOnly?: boolean
@@ -14,7 +14,7 @@ export interface Command {
 
 export interface CompiledCommand {
   command: Command
-  type: EventName
+  type: string
   names: string[]
   program: Program
 }
