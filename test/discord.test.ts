@@ -178,7 +178,7 @@ describe("commands", () => {
         ran++
       },
     })
-    await start([{ type: "ready", code: "$count" }], { functions: [counter] })
+    await start([{ type: "clientReady", code: "$count" }], { functions: [counter] })
     await waitFor(() => ran === 1)
   })
 
@@ -235,6 +235,120 @@ describe("variables and cooldowns", () => {
     discord.message("!a")
     await waitFor(() => discord.posts.length === 3)
     expect(discord.posts.map((p) => p.body.content)).toEqual(["ran", "true0", "ran"])
+  })
+})
+
+describe("entities, cache and events", () => {
+  test("$guild and $channel read from the cache filled by GUILD_CREATE", async () => {
+    const { discord } = await start([
+      { name: "g", code: "$guild.name $guild.memberCount $channel.name $channel.mention $guildCount" },
+    ])
+    discord.dispatch("GUILD_CREATE", {
+      id: "400",
+      name: "Defeat",
+      member_count: 3,
+      roles: [],
+      channels: [{ id: "200", name: "general", type: 0 }],
+    })
+    discord.message("!g")
+    await waitFor(() => discord.posts.length === 1)
+    expect(discord.posts[0]?.body.content).toBe("Defeat 3 general <#200> 1")
+  })
+
+  test("$user fetches from REST once and adds computed fields", async () => {
+    const { discord } = await start([
+      { name: "u", code: "$user[555].username $user[555].mention $user[555].avatarURL" },
+    ])
+    discord.routes.set("GET /users/555", { id: "555", username: "neo", discriminator: "0", avatar: null })
+    discord.message("!u")
+    await waitFor(() => discord.posts.length === 1)
+    expect(discord.posts[0]?.body.content).toBe(
+      `neo <@555> https://cdn.discordapp.com/embed/avatars/${Number((555n >> 22n) % 6n)}.png`,
+    )
+    expect(discord.requests.filter((r) => r.path === "/users/555").length).toBe(1)
+  })
+
+  test("$member and $role", async () => {
+    const { discord } = await start([
+      { name: "m", code: "$member.displayName $role[Admin].hexColor $role[Admin].mention" },
+    ])
+    discord.dispatch("GUILD_CREATE", {
+      id: "400",
+      name: "D",
+      roles: [{ id: "9", name: "Admin", color: 255 }],
+      channels: [],
+    })
+    discord.routes.set("GET /guilds/400/members/300", { nick: "Vee", user: { id: "300", username: "vani" }, roles: [] })
+    discord.message("!m")
+    await waitFor(() => discord.posts.length === 1)
+    expect(discord.posts[0]?.body.content).toBe("Vee #0000ff <@&9>")
+  })
+
+  test("other events run with $event and send to $useChannel", async () => {
+    const { discord } = await start([
+      { type: "guildMemberAdd", code: "$useChannel[777]Welcome $event.user.username to $event.guild_id" },
+    ])
+    discord.dispatch("GUILD_MEMBER_ADD", { guild_id: "400", user: { id: "5", username: "newbie" }, roles: [] })
+    await waitFor(() => discord.posts.length === 1)
+    expect(discord.posts[0]).toEqual(expect.objectContaining({ channel: "777" }))
+    expect(discord.posts[0]?.body.content).toBe("Welcome newbie to 400")
+    expect(discord.posts[0]?.body.message_reference).toBeUndefined()
+  })
+
+  test("event intents are combined from command types", async () => {
+    const { discord } = await start([
+      { type: "guildMemberAdd", code: "x" },
+      { type: "voiceStateUpdate", code: "x" },
+    ])
+    const identify = discord.received.find((p) => p.op === 2)?.d as { intents: number }
+    expect(identify.intents).toBe(1 | 2 | 128)
+  })
+
+  test("unknown command type is a config error", () => {
+    expect(() => new DefeatClient({ token: "t", commands: [{ type: "nope" as "clientReady", code: "x" }] })).toThrow(
+      'unknown command type "nope"',
+    )
+  })
+
+  test("actions call the right endpoints with audit log reasons", async () => {
+    const { discord } = await start([
+      { name: "mod", code: "$ban[9;spam bot;60]$kick[8]$timeout[7;10m;cool down]$addRole[6;5]$removeRole[6;5]done" },
+    ])
+    for (const r of ["PUT /guilds/400/bans/9", "DELETE /guilds/400/members/8", "PATCH /guilds/400/members/7"])
+      discord.routes.set(r, null)
+    discord.routes.set("PUT /guilds/400/members/6/roles/5", null)
+    discord.routes.set("DELETE /guilds/400/members/6/roles/5", null)
+    discord.message("!mod")
+    await waitFor(() => discord.posts.length === 1)
+    const calls = discord.requests.filter((r) => r.path.startsWith("/guilds/"))
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "PUT /guilds/400/bans/9",
+      "DELETE /guilds/400/members/8",
+      "PATCH /guilds/400/members/7",
+      "PUT /guilds/400/members/6/roles/5",
+      "DELETE /guilds/400/members/6/roles/5",
+    ])
+    expect(calls[0]?.body).toEqual({ delete_message_seconds: 60 })
+    expect(calls[0]?.reason).toBe("spam%20bot")
+    expect(String((calls[2]?.body as { communication_disabled_until: string }).communication_disabled_until)).toMatch(
+      /^\d{4}-/,
+    )
+  })
+
+  test("$editMessage, $deleteMessage and $react", async () => {
+    const { discord } = await start([{ name: "e", code: "$editMessage[50;new]$react[👍;<:ok:123>]$deleteMessage" }])
+    discord.routes.set("PATCH /channels/200/messages/50", { id: "50" })
+    discord.routes.set("DELETE /channels/200/messages/100", null)
+    discord.routes.set(`PUT /channels/200/messages/100/reactions/${encodeURIComponent("👍")}/@me`, null)
+    discord.routes.set("PUT /channels/200/messages/100/reactions/ok%3A123/@me", null)
+    discord.message("!e")
+    await waitFor(() => discord.requests.some((r) => r.method === "DELETE"))
+    expect(discord.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "PATCH /channels/200/messages/50",
+      `PUT /channels/200/messages/100/reactions/${encodeURIComponent("👍")}/@me`,
+      "PUT /channels/200/messages/100/reactions/ok%3A123/@me",
+      "DELETE /channels/200/messages/100",
+    ])
   })
 })
 

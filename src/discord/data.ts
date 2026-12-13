@@ -9,6 +9,7 @@ export interface DiscordData {
   client: DefeatClient
   container: Container
   message?: APIMessage
+  event?: unknown
   command?: Command
   args: string[]
 }
@@ -19,4 +20,32 @@ export const currentMessage = (ctx: Ctx, fn: string): APIMessage => {
   const message = discord(ctx).message
   if (!message) throw new DefeatError(`${fn} can only be used where there is a message`)
   return message
+}
+
+const field = (ctx: Ctx, key: string): string | undefined => {
+  const { message, event } = discord(ctx)
+  const source = (message ?? event) as Record<string, unknown> | undefined
+  const value = source?.[key]
+  return typeof value === "string" ? value : undefined
+}
+
+export const contextGuild = (ctx: Ctx, fn: string, id?: string): string => {
+  const guild =
+    id || field(ctx, "guild_id") || (discord(ctx).event as { guild?: { id?: string } } | undefined)?.guild?.id
+  if (!guild) throw new DefeatError(`${fn} needs a guild, pass a guild ID or use it inside a server`)
+  return guild
+}
+
+export const contextChannel = (ctx: Ctx, fn: string, id?: string): string => {
+  const channel = id || discord(ctx).container.channel || field(ctx, "channel_id")
+  if (!channel) throw new DefeatError(`${fn} needs a channel, pass a channel ID`)
+  return channel
+}
+
+export const contextUser = (ctx: Ctx, fn: string, id?: string): string => {
+  const { message, event } = discord(ctx)
+  const e = event as { user?: { id?: string }; user_id?: string; member?: { user?: { id?: string } } } | undefined
+  const user = id || message?.author.id || e?.user?.id || e?.user_id || e?.member?.user?.id
+  if (!user) throw new DefeatError(`${fn} needs a user, pass a user ID`)
+  return user
 }

@@ -4,6 +4,7 @@ export class Container {
   content = ""
   embed: APIEmbed = {}
   reply = false
+  channel?: string
 
   payload(replyTo?: string): RESTPostAPIChannelMessageJSONBody | null {
     const embeds = Object.keys(this.embed).length ? [this.embed] : []

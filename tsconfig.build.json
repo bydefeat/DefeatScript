@@ -6,22 +6,12 @@
     "emitDeclarationOnly": true,
     "rootDir": "src",
     "outDir": "dist",
-    "types": [
-      "node"
-    ],
+    "types": ["node"],
     "paths": {
-      "@/*": [
-        "./src/*"
-      ],
-      "#sqlite": [
-        "./src/store/sqlite.node.ts"
-      ]
+      "@/*": ["./src/*"],
+      "#sqlite": ["./src/store/sqlite.node.ts"]
     }
   },
-  "include": [
-    "src"
-  ],
-  "exclude": [
-    "src/store/sqlite.bun.ts"
-  ]
+  "include": ["src"],
+  "exclude": ["src/store/sqlite.bun.ts"]
 }

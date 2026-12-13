@@ -32,12 +32,12 @@ export class Rest {
     this.api = api
   }
 
-  request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
     const key = routeKey(method, path)
     const previous = this.queues.get(key) ?? Promise.resolve()
     const next = previous.then(
-      () => this.send<T>(key, method, path, body, 0),
-      () => this.send<T>(key, method, path, body, 0),
+      () => this.send<T>(key, method, path, body, headers, 0),
+      () => this.send<T>(key, method, path, body, headers, 0),
     )
     this.queues.set(key, next)
     const cleanup = () => {
@@ -47,7 +47,14 @@ export class Rest {
     return next
   }
 
-  private async send<T>(key: string, method: string, path: string, body: unknown, attempt: number): Promise<T> {
+  private async send<T>(
+    key: string,
+    method: string,
+    path: string,
+    body: unknown,
+    headers: Record<string, string> | undefined,
+    attempt: number,
+  ): Promise<T> {
     const bucket = this.buckets.get(key)
     const waitUntil = Math.max(this.globalUntil, bucket && bucket.remaining <= 0 ? bucket.resetAt : 0)
     if (waitUntil > Date.now()) await sleep(waitUntil - Date.now())
@@ -58,6 +65,7 @@ export class Rest {
         Authorization: `Bot ${this.token}`,
         "User-Agent": "DiscordBot (https://github.com/bydefeat/DefeatScript, 0.0.0)",
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
@@ -74,7 +82,7 @@ export class Rest {
       if (data.global) this.globalUntil = Date.now() + ms
       if (attempt >= 3) throw new DiscordAPIError(429, "Too many requests")
       await sleep(ms)
-      return this.send(key, method, path, body, attempt + 1)
+      return this.send(key, method, path, body, headers, attempt + 1)
     }
 
     if (!res.ok) {

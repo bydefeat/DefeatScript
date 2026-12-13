@@ -9,6 +9,8 @@ export function fakeDiscord() {
   const posts: Post[] = []
   const received: { op: number; d: unknown }[] = []
   const queries: string[] = []
+  const requests: { method: string; path: string; body: unknown; reason: string | null }[] = []
+  const routes = new Map<string, unknown>()
   const sockets: ServerWebSocket<unknown>[] = []
   let seq = 0
   let rateLimited = 0
@@ -21,6 +23,17 @@ export function fakeDiscord() {
         queries.push(url.search)
         return srv.upgrade(req, { data: undefined }) ? undefined : new Response("upgrade failed", { status: 400 })
       }
+      if (url.pathname.startsWith("/api/") && url.pathname !== "/api/gateway/bot") {
+        const text = await req.clone().text()
+        requests.push({
+          method: req.method,
+          path: url.pathname.slice(4),
+          body: text ? JSON.parse(text) : undefined,
+          reason: req.headers.get("x-audit-log-reason"),
+        })
+      }
+      const route = routes.get(`${req.method} ${url.pathname.slice(4)}`)
+      if (route !== undefined) return route === null ? new Response(null, { status: 204 }) : Response.json(route)
       if (url.pathname === "/api/gateway/bot") return Response.json({ url: `ws://localhost:${server.port}/gateway` })
       if (url.pathname === "/api/channels/429/messages" && rateLimited++ === 0) {
         return Response.json({ retry_after: 0.01, global: false }, { status: 429 })
@@ -63,6 +76,8 @@ export function fakeDiscord() {
   return {
     api: `http://localhost:${server.port}/api`,
     posts,
+    requests,
+    routes,
     received,
     queries,
     sockets,

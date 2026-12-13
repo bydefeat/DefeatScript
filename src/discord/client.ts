@@ -1,10 +1,18 @@
-import type { APIMessage, APIUser, GatewayReadyDispatchData } from "discord-api-types/v10"
+import type {
+  APIChannel,
+  APIGuild,
+  APIGuildMember,
+  APIMessage,
+  APIUser,
+  GatewayReadyDispatchData,
+} from "discord-api-types/v10"
 import { compile, type FunctionDef, type Module, Registry, run, stdlib } from "@/core"
+import { Cache } from "@/discord/cache"
 import { loadCommands } from "@/discord/commands/loader"
 import { type Command, type CompiledCommand, matchPrefix, splitCommand } from "@/discord/commands/prefix"
 import { Container } from "@/discord/container"
 import type { DiscordData } from "@/discord/data"
-import { type EventName, events, Intents } from "@/discord/events"
+import { type EventName, eventByDispatch, events, Intents } from "@/discord/events"
 import { Gateway } from "@/discord/gateway"
 import { builtinModules } from "@/discord/modules"
 import { Rest } from "@/discord/rest"
@@ -28,6 +36,7 @@ export class DefeatClient {
   readonly registry: Registry
   readonly rest: Rest
   readonly store: Store
+  readonly cache = new Cache()
   readonly commands: CompiledCommand[] = []
   user?: APIUser
   private readonly options: ClientOptions
@@ -102,9 +111,37 @@ export class DefeatClient {
     else console.error(error)
   }
 
+  async fetchUser(id: string): Promise<APIUser> {
+    const cached = this.cache.users.get(id)
+    if (cached) return cached
+    const user = await this.rest.request<APIUser>("GET", `/users/${id}`)
+    this.cache.users.set(id, user)
+    return user
+  }
+
+  async fetchGuild(id: string): Promise<APIGuild & { member_count?: number; approximate_member_count?: number }> {
+    return this.cache.guilds.get(id) ?? this.rest.request("GET", `/guilds/${id}?with_counts=true`)
+  }
+
+  async fetchChannel(id: string): Promise<APIChannel> {
+    const cached = this.cache.channels.get(id)
+    if (cached) return cached
+    const channel = await this.rest.request<APIChannel>("GET", `/channels/${id}`)
+    this.cache.channels.set(id, channel)
+    return channel
+  }
+
+  fetchMember(guild: string, user: string): Promise<APIGuildMember> {
+    return this.rest.request("GET", `/guilds/${guild}/members/${user}`)
+  }
+
   private dispatch(event: string, data: unknown): void {
-    if (event === "READY") this.runAll("ready", { args: [] })
-    else if (event === "MESSAGE_CREATE") this.onMessage(data as APIMessage)
+    this.cache.update(event, data)
+    const name = eventByDispatch.get(event)
+    if (!name) return
+    if (name === "messageCreate") return this.onMessage(data as APIMessage)
+    const message = name === "messageUpdate" && (data as APIMessage).author ? (data as APIMessage) : undefined
+    this.runAll(name, { args: [], event: data, message })
   }
 
   private onMessage(message: APIMessage): void {
@@ -115,25 +152,27 @@ export class DefeatClient {
     for (const c of this.commands) {
       if (c.type !== "messageCreate") continue
       if (fromBot && !(c.command.allowBots ?? this.options.allowBots)) continue
-      if (c.names.length === 0) this.execute(c, { message, args: message.content.split(/\s+/).filter(Boolean) })
-      else if (prefix !== undefined && c.names.includes(name)) this.execute(c, { message, args })
+      if (c.names.length === 0) {
+        this.execute(c, { message, event: message, args: message.content.split(/\s+/).filter(Boolean) })
+      } else if (prefix !== undefined && c.names.includes(name)) this.execute(c, { message, event: message, args })
     }
   }
 
-  private runAll(type: EventName, data: Pick<DiscordData, "args" | "message">): void {
+  private runAll(type: EventName, data: Pick<DiscordData, "args" | "message" | "event">): void {
     for (const c of this.commands) if (c.type === type) this.execute(c, data)
   }
 
-  private async execute(c: CompiledCommand, data: Pick<DiscordData, "args" | "message">): Promise<void> {
+  private async execute(c: CompiledCommand, data: Pick<DiscordData, "args" | "message" | "event">): Promise<void> {
     const container = new Container()
     try {
       const output = await run(c.program, {
         data: { ...data, command: c.command, client: this, container } satisfies DiscordData,
       })
-      if (output === null || !data.message) return
+      const channel = container.channel ?? data.message?.channel_id
+      if (output === null || !channel) return
       container.content = output
-      const payload = container.payload(data.message.id)
-      if (payload) await this.rest.request("POST", `/channels/${data.message.channel_id}/messages`, payload)
+      const payload = container.payload(channel === data.message?.channel_id ? data.message.id : undefined)
+      if (payload) await this.rest.request("POST", `/channels/${channel}/messages`, payload)
     } catch (e) {
       this.report(e)
     }
