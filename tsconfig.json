@@ -11,7 +11,7 @@
     "skipLibCheck": true,
     "noEmit": true,
     "types": ["bun"],
-    "paths": { "@/test/*": ["./test/*"], "@/*": ["./src/*"] }
+    "paths": { "@/test/*": ["./test/*"], "@/*": ["./src/*"], "#sqlite": ["./src/store/sqlite.bun.ts"] }
   },
   "include": ["src", "test", "scripts"]
 }

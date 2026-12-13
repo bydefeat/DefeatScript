@@ -8,6 +8,7 @@ import { type EventName, events, Intents } from "@/discord/events"
 import { Gateway } from "@/discord/gateway"
 import { builtinModules } from "@/discord/modules"
 import { Rest } from "@/discord/rest"
+import { memoryStore, type Store } from "@/store"
 
 export interface ClientOptions {
   token: string
@@ -19,12 +20,14 @@ export interface ClientOptions {
   intents?: number
   api?: string
   reconnectDelay?: number
+  store?: Store
   onError?: (error: unknown) => void
 }
 
 export class DefeatClient {
   readonly registry: Registry
   readonly rest: Rest
+  readonly store: Store
   readonly commands: CompiledCommand[] = []
   user?: APIUser
   private readonly options: ClientOptions
@@ -34,6 +37,7 @@ export class DefeatClient {
     this.options = options
     this.registry = new Registry(...stdlib, ...builtinModules, ...(options.functions ?? []))
     this.rest = new Rest(options.token, options.api)
+    this.store = options.store ?? memoryStore()
     if (Array.isArray(options.commands)) this.addCommands(...options.commands)
   }
 
@@ -123,7 +127,9 @@ export class DefeatClient {
   private async execute(c: CompiledCommand, data: Pick<DiscordData, "args" | "message">): Promise<void> {
     const container = new Container()
     try {
-      const output = await run(c.program, { data: { ...data, client: this, container } satisfies DiscordData })
+      const output = await run(c.program, {
+        data: { ...data, command: c.command, client: this, container } satisfies DiscordData,
+      })
       if (output === null || !data.message) return
       container.content = output
       const payload = container.payload(data.message.id)

@@ -20,7 +20,7 @@
     }
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "scripts": {
     "test": "bun test",
@@ -28,7 +28,7 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "check:imports": "bash scripts/check-imports.sh",
-    "build": "rm -rf dist && bun build src/index.ts src/core/index.ts --root src --outdir dist --target node --format esm --splitting && tsc -p tsconfig.build.json && bun scripts/alias-dts.ts",
+    "build": "rm -rf dist && bun build src/index.ts src/core/index.ts --root src --outdir dist --target node --format esm --splitting --external '#sqlite' && bun build src/store/sqlite.bun.ts src/store/sqlite.node.ts --root src --outdir dist --target node --format esm --external 'bun:sqlite' && tsc -p tsconfig.build.json && bun scripts/alias-dts.ts",
     "smoke": "node examples/smoke.mjs"
   },
   "dependencies": {
@@ -38,5 +38,11 @@
     "@biomejs/biome": "^2.6.11",
     "@types/bun": "^1.4.5",
     "typescript": "^7.0.2"
+  },
+  "imports": {
+    "#sqlite": {
+      "bun": "./dist/store/sqlite.bun.js",
+      "default": "./dist/store/sqlite.node.js"
+    }
   }
 }

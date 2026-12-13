@@ -190,6 +190,54 @@ describe("commands", () => {
   })
 })
 
+describe("variables and cooldowns", () => {
+  test("global, user and guild variables keep types and are scoped", async () => {
+    const { discord } = await start([
+      {
+        name: "add",
+        code: "$setUserVar[coins;$sum[$getUserVar[coins;;0];5]]$setGlobalVar[n;$array[1]]$setGuildVar[g;x]",
+      },
+      {
+        name: "show",
+        code: "$getUserVar[coins] $typeof[$getUserVar[coins]] $getGlobalVar[n] $getGuildVar[g] $getUserVar[x;;none]",
+      },
+      { name: "other", code: "[$getUserVar[coins]] $getUserVar[coins;300]" },
+    ])
+    discord.message("!add")
+    discord.message("!add")
+    discord.message("!show")
+    discord.message("!other", { id: "301", username: "b" })
+    await waitFor(() => discord.posts.length === 2)
+    expect(discord.posts.map((p) => p.body.content)).toEqual(["10 number [1] x none", "[] 10"])
+  })
+
+  test("$userCooldown blocks and reports time left", async () => {
+    const { discord } = await start([
+      { name: "daily", code: "$userCooldown[1h;Wait $formatDuration[$round[$get[cooldown];-3]]]claimed" },
+    ])
+    discord.message("!daily")
+    discord.message("!daily")
+    discord.message("!daily", { id: "301", username: "b" })
+    await waitFor(() => discord.posts.length === 3)
+    const contents = discord.posts.map((p) => p.body.content)
+    expect(contents.filter((c) => c === "claimed").length).toBe(2)
+    expect(contents.some((c) => /^Wait (1h|59m 59s|59m 58s)$/.test(String(c)))).toBe(true)
+  })
+
+  test("$cooldown without a message just stops, and can be cleared", async () => {
+    const { discord } = await start([
+      { name: "a", code: "$cooldown[k;1h]ran" },
+      { name: "clear", code: "$deleteCooldown[k]$getCooldownTime[k]" },
+    ])
+    discord.message("!a")
+    discord.message("!a")
+    discord.message("!clear")
+    discord.message("!a")
+    await waitFor(() => discord.posts.length === 3)
+    expect(discord.posts.map((p) => p.body.content)).toEqual(["ran", "true0", "ran"])
+  })
+})
+
 describe("compile-time safety", () => {
   const exec = defineFunction({ name: "$exec", tier: "unsafe", args: [arg.string()], run: (_ctx, s) => s })
 

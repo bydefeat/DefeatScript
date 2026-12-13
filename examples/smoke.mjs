@@ -16,4 +16,8 @@ assert.throws(
   () => new main.DefeatClient({ token: "t", commands: [{ name: "x", code: "$sendd[x]" }] }),
   /did you mean \$send/,
 )
+const store = await main.sqliteStore(":memory:")
+store.set("k", { a: [1] }, 60_000)
+assert.deepEqual(store.get("k"), { a: [1] })
+store.close()
 console.log("smoke ok")

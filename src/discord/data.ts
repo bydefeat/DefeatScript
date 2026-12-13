@@ -2,12 +2,14 @@ import type { APIMessage } from "discord-api-types/v10"
 import type { Ctx } from "@/core"
 import { DefeatError } from "@/core"
 import type { DefeatClient } from "@/discord/client"
+import type { Command } from "@/discord/commands/prefix"
 import type { Container } from "@/discord/container"
 
 export interface DiscordData {
   client: DefeatClient
   container: Container
   message?: APIMessage
+  command?: Command
   args: string[]
 }
 
