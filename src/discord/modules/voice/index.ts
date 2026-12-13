@@ -10,6 +10,12 @@ const voice = (ctx: Ctx, fn: string, guild: string | undefined) => {
   return connection
 }
 
+const source = (ctx: Ctx, fn: string, src: string) => {
+  if (!/^https?:\/\//.test(src) && !discord(ctx).client.options.allowUnsafe)
+    throw new DefeatError(`${fn} reads local files only with allowUnsafe, use an http(s) URL`)
+  return src
+}
+
 const control = (name: string, act: (c: VoiceConnection) => unknown) =>
   defineFunction({
     name,
@@ -49,12 +55,18 @@ export default defineModule({
     defineFunction({
       name: "$playAudio",
       args: [arg.string(), arg.string().optional()],
-      run: (ctx, source, guild) => voice(ctx, "$playAudio", guild).play(source),
+      run: (ctx, src, guild) => {
+        const s = source(ctx, "$playAudio", src)
+        return voice(ctx, "$playAudio", guild).play(s)
+      },
     }),
     defineFunction({
       name: "$queueAudio",
       args: [arg.string(), arg.string().optional()],
-      run: (ctx, source, guild) => voice(ctx, "$queueAudio", guild).enqueue(source),
+      run: (ctx, src, guild) => {
+        const s = source(ctx, "$queueAudio", src)
+        return voice(ctx, "$queueAudio", guild).enqueue(s)
+      },
     }),
     control("$skipAudio", (c) => c.skip()),
     control("$stopAudio", (c) => c.stop()),

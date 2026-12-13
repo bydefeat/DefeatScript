@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer"
 export async function* oggPackets(source: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
   let buf: Uint8Array = new Uint8Array(0)
   let parts: Uint8Array[] = []
+  let pending = 0
   let index = 0
   for await (const chunk of source) {
     buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
@@ -18,9 +19,12 @@ export async function* oggPackets(source: AsyncIterable<Uint8Array>): AsyncGener
       for (const size of sizes) {
         parts.push(buf.subarray(offset, offset + size))
         offset += size
+        pending += size
+        if (pending > 16 * 1024 * 1024) throw new Error("Ogg packet is too large")
         if (size === 255) continue
         const packet = Buffer.concat(parts)
         parts = []
+        pending = 0
         if (index++ === 0 && packet.subarray(0, 8).toString() !== "OpusHead")
           throw new Error("only Ogg Opus audio is supported")
         if (index > 2 && packet.length) yield packet

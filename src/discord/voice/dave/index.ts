@@ -1,0 +1,187 @@
+import { createCipheriv } from "node:crypto"
+import { deriveTreeSecret } from "@/discord/voice/dave/crypto"
+import { createMember, fail, Group, type Member, parseMessage } from "@/discord/voice/dave/mls"
+import { cat, equal, hex, Reader, u8, u64 } from "@/discord/voice/dave/tls"
+
+export const DAVE_VERSION = 1
+
+export const uleb128 = (n: number): Uint8Array => {
+  const out: number[] = []
+  for (; n >= 0x80; n = Math.floor(n / 0x80)) out.push(0x80 | (n & 0x7f))
+  out.push(n)
+  return Uint8Array.from(out)
+}
+
+export const encryptFrame = (key: Uint8Array, nonce: number, frame: Uint8Array): Uint8Array => {
+  const iv = new Uint8Array(12)
+  new DataView(iv.buffer).setUint32(8, nonce, true)
+  const cipher = createCipheriv("aes-128-gcm", key, iv)
+  const body = cat(cipher.update(frame), cipher.final())
+  const n = uleb128(nonce)
+  return cat(body, cipher.getAuthTag().subarray(0, 8), n, u8(8 + n.length + 3), u8(0xfa), u8(0xfa))
+}
+
+export const senderBaseSecret = (group: Group, userId: string) =>
+  group.export("Discord Secure Frames v0", u64(BigInt(userId)).reverse(), 16)
+
+const isSilence = (f: Uint8Array) => f.length === 3 && f[0] === 0xf8 && f[1] === 0xff && f[2] === 0xfe
+
+interface Ratchet {
+  base: Uint8Array
+  secret: Uint8Array
+  generation: number
+  key: Uint8Array
+}
+
+export class DaveSession {
+  readonly userId: string
+  readonly channelId: string
+  private version = 0
+  private group?: Group
+  private readonly send: (op: number, d: unknown) => void
+  private readonly sendBinary: (op: number, data: Uint8Array) => void
+  private readonly onError: (error: unknown) => void
+  private externalSender?: Uint8Array
+  private member?: Member
+  private recognized = new Set<string>()
+  private transitions = new Map<number, number>()
+  private ratchet?: Ratchet
+  private frames = 0
+
+  constructor(
+    userId: string,
+    channelId: string,
+    send: (op: number, d: unknown) => void,
+    sendBinary: (op: number, data: Uint8Array) => void,
+    onError: (error: unknown) => void,
+  ) {
+    this.userId = userId
+    this.channelId = channelId
+    this.send = send
+    this.sendBinary = sendBinary
+    this.onError = onError
+  }
+
+  onJson(op: number, d: Record<string, unknown>): void {
+    if (op === 4) this.init(Number(d.dave_protocol_version ?? 0))
+    else if (op === 11) for (const id of (d.user_ids as string[]) ?? []) this.recognized.add(id)
+    else if (op === 13) this.recognized.delete(d.user_id as string)
+    else if (op === 21) this.prepare(d.transition_id as number, d.protocol_version as number)
+    else if (op === 22) this.execute(d.transition_id as number)
+    else if (op === 24 && Number(d.epoch) === 1) this.init(d.protocol_version as number)
+  }
+
+  onBinary(op: number, data: Uint8Array): void {
+    if (op === 25) this.externalSender = data
+    else if (op === 27) this.proposals(new Reader(data))
+    else if (data.length >= 2 && op === 29) this.commit(new Reader(data).u16(), data.subarray(2))
+    else if (data.length >= 2 && op === 30) this.welcome(new Reader(data).u16(), data.subarray(2))
+  }
+
+  encrypt(frame: Uint8Array): Uint8Array {
+    const r = this.ratchet
+    if (!r || isSilence(frame)) return frame
+    const n = ++this.frames
+    for (const generation = Math.floor(n / 2 ** 24); r.generation < generation; ) {
+      r.secret = deriveTreeSecret(r.secret, "secret", r.generation++, 32)
+      r.key = deriveTreeSecret(r.secret, "key", r.generation, 16)
+    }
+    return encryptFrame(r.key, n >>> 0, frame)
+  }
+
+  private init(version: number) {
+    this.version = version
+    this.group = undefined
+    this.member = undefined
+    if (version > 0) {
+      this.member = createMember(this.userId)
+      this.sendBinary(26, this.member.keyPackage)
+    } else this.prepare(0, 0)
+  }
+
+  private prepare(id: number, version: number) {
+    if (id === 0) return this.execute(id, version)
+    this.transitions.set(id, version)
+    this.send(23, { transition_id: id })
+  }
+
+  private execute(id: number, version = this.transitions.get(id)) {
+    if (version === undefined) return
+    this.transitions.delete(id)
+    this.version = version
+    if (version === 0) this.group = undefined
+    const base = this.group && senderBaseSecret(this.group, this.userId)
+    if (base && this.ratchet && equal(base, this.ratchet.base)) return
+    this.ratchet = base && { base, secret: base, generation: 0, key: deriveTreeSecret(base, "key", 0, 16) }
+    this.frames = 0
+  }
+
+  private proposals(r: Reader) {
+    const group = this.group
+    if (!group) return
+    try {
+      if (r.u8() === 1) {
+        for (const ref of r.list((r) => r.vec())) group.proposals.delete(hex(ref))
+        return
+      }
+      const items = new Reader(r.vec())
+      const accepted = []
+      while (!items.done) {
+        const p = group.proposal(items)
+        if (!p.external) throw new Error("DAVE proposals must come from the voice gateway")
+        if (p.proposal.type === 1) {
+          const id = BigInt(`0x${hex(p.proposal.leaf.identity)}`).toString()
+          if (id !== this.userId && !this.recognized.has(id)) throw new Error(`unexpected user ${id} in add proposal`)
+        }
+        accepted.push(p)
+      }
+      for (const p of accepted) group.proposals.set(hex(p.ref), p.proposal)
+    } catch (e) {
+      this.onError(e)
+    }
+  }
+
+  private commit(id: number, data: Uint8Array) {
+    const group = this.group
+    if (!group) return
+    try {
+      const refs = (parseMessage(new Reader(data)).commit?.proposals ?? []).map((p) =>
+        p.ref ? hex(p.ref) : fail("DAVE commits must reference proposals"),
+      )
+      if (
+        new Set(refs).size !== refs.length ||
+        refs.length !== group.proposals.size ||
+        !refs.every((r) => group.proposals.has(r))
+      )
+        throw new Error("DAVE commit does not cover the queued proposals")
+      if (group.commit(data)) this.prepare(id, this.version)
+      else this.init(this.version)
+    } catch (e) {
+      this.invalid(id, e)
+    }
+  }
+
+  private welcome(id: number, data: Uint8Array) {
+    if (!this.member) return
+    try {
+      const group = new Group(this.member, data)
+      if (!equal(group.groupId, u64(BigInt(this.channelId)))) throw new Error("welcome is for another DAVE group")
+      const [sender, ...rest] = group.externalSenders
+      if (!sender || rest.length || !this.externalSender || !equal(sender, this.externalSender))
+        throw new Error("welcome has an unexpected external sender")
+      for (const user of group.identities)
+        if (user !== this.userId && !this.recognized.has(user)) throw new Error(`unexpected user ${user} in welcome`)
+      this.group = group
+      this.member = undefined
+      this.prepare(id, this.version)
+    } catch (e) {
+      this.invalid(id, e)
+    }
+  }
+
+  private invalid(id: number, error: unknown) {
+    this.onError(error)
+    this.send(31, { transition_id: id })
+    this.init(this.version)
+  }
+}

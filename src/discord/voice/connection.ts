@@ -2,11 +2,12 @@ import { createSocket, type Socket } from "node:dgram"
 import { createReadStream } from "node:fs"
 import { DefeatError } from "@/core"
 import type { DefeatClient } from "@/discord/client"
+import { DAVE_VERSION, DaveSession } from "@/discord/voice/dave"
 import { oggPackets, opusSamples } from "@/discord/voice/ogg"
 import { discoveryRequest, ENCRYPTION_MODE, parseDiscovery, rtpHeader, SILENCE, sealPacket } from "@/discord/voice/rtp"
 
 export const DAVE_REQUIRED =
-  "this voice channel requires Discord's DAVE end-to-end encryption (enforced for non-Stage voice channels since March 2026), which DefeatScript does not implement yet; Stage channels still work"
+  "the voice server rejected the DAVE end-to-end encryption handshake (required for non-Stage voice channels since March 2026)"
 
 const CLOSE_REASONS: Record<number, string> = {
   4004: "voice authentication failed",
@@ -35,13 +36,14 @@ interface Pending {
 
 interface Track {
   stopped: boolean
+  abort: AbortController
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)))
 
-const openAudio = async (source: string): Promise<AsyncIterable<Uint8Array>> => {
+const openAudio = async (source: string, signal: AbortSignal): Promise<AsyncIterable<Uint8Array>> => {
   if (!/^https?:\/\//.test(source)) return createReadStream(source)
-  const res = await fetch(source)
+  const res = await fetch(source, { signal })
   if (!res.ok || !res.body) throw new DefeatError(`could not fetch audio (HTTP ${res.status})`)
   return res.body
 }
@@ -73,6 +75,8 @@ export class VoiceConnection {
   private track?: Track
   private wake?: () => void
   private destroyed = false
+  private loading = 0
+  private dave?: DaveSession
 
   constructor(client: DefeatClient, guild: string) {
     this.client = client
@@ -135,18 +139,31 @@ export class VoiceConnection {
   }
 
   async play(source: string): Promise<void> {
-    const packets = oggPackets(await openAudio(source))
-    const first = await packets.next()
+    const abort = new AbortController()
+    this.loading++
+    let packets: AsyncGenerator<Uint8Array>
+    let first: IteratorResult<Uint8Array>
+    try {
+      packets = oggPackets(await openAudio(source, abort.signal))
+      first = await packets.next()
+    } finally {
+      this.loading--
+    }
+    if (this.destroyed) return void packets.return(undefined)
     this.stopTrack()
-    const track: Track = { stopped: false }
+    const track: Track = { stopped: false, abort }
     this.track = track
     this.current = source
     void this.stream(track, first, packets)
   }
 
   async enqueue(source: string): Promise<void> {
-    if (this.track) this.queue.push(source)
-    else await this.play(source)
+    if (this.track || this.loading) this.queue.push(source)
+    else
+      await this.play(source).catch((e) => {
+        this.next()
+        throw e
+      })
   }
 
   skip(): void {
@@ -180,7 +197,18 @@ export class VoiceConnection {
   private open(resume: boolean): void {
     const base = this.endpoint?.includes("://") ? this.endpoint : `wss://${this.endpoint}`
     const ws = new WebSocket(`${base}/?v=8`)
+    ws.binaryType = "arraybuffer"
     this.ws = ws
+    if (!resume)
+      this.dave = new DaveSession(
+        this.client.user?.id ?? "0",
+        this.channel ?? "0",
+        (op, d) => this.send(op, d),
+        (op, data) => {
+          if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(Uint8Array.of(op, ...data))
+        },
+        (e) => (this.client.options.onError ?? console.error)(e),
+      )
     ws.onopen = () => {
       if (resume)
         this.send(7, { server_id: this.guild, session_id: this.sessionId, token: this.token, seq_ack: this.seqAck })
@@ -190,11 +218,18 @@ export class VoiceConnection {
           user_id: this.client.user?.id,
           session_id: this.sessionId,
           token: this.token,
-          max_dave_protocol_version: 0,
+          max_dave_protocol_version: DAVE_VERSION,
         })
     }
     ws.onmessage = (e) => {
-      if (typeof e.data === "string") this.onPayload(JSON.parse(e.data) as VoicePayload)
+      try {
+        if (typeof e.data === "string") return this.onPayload(JSON.parse(e.data) as VoicePayload)
+        const data = new Uint8Array(e.data as ArrayBuffer)
+        this.seqAck = ((data[0] as number) << 8) | (data[1] as number)
+        this.dave?.onBinary(data[2] as number, data.subarray(3))
+      } catch (error) {
+        ;(this.client.options.onError ?? console.error)(error)
+      }
     }
     ws.onclose = (e) => {
       if (this.ws === ws) this.onClose(e.code)
@@ -203,6 +238,7 @@ export class VoiceConnection {
 
   private onPayload({ op, d, seq }: VoicePayload): void {
     if (typeof seq === "number") this.seqAck = seq
+    this.dave?.onJson(op, d)
     switch (op) {
       case 8:
         clearInterval(this.heartbeat)
@@ -220,6 +256,7 @@ export class VoiceConnection {
           return
         }
         this.key = new Uint8Array(d.secret_key as number[])
+        this.resumes = 0
         this.settle()
         return
       case 9:
@@ -243,10 +280,21 @@ export class VoiceConnection {
         clearInterval(retry)
         reject(new DefeatError("voice IP discovery timed out"))
       }, 5000)
-      udp.once("message", (msg) => {
+      const done = () => {
         clearInterval(retry)
         clearTimeout(timer)
-        resolve(parseDiscovery(msg))
+      }
+      udp.once("close", () => {
+        done()
+        reject(new DefeatError("voice UDP socket closed during IP discovery"))
+      })
+      udp.once("message", (msg) => {
+        done()
+        try {
+          resolve(parseDiscovery(msg))
+        } catch (e) {
+          reject(e)
+        }
       })
       udp.send(request, d.port, d.ip)
     })
@@ -257,16 +305,19 @@ export class VoiceConnection {
     clearInterval(this.heartbeat)
     this.ws = undefined
     if (this.destroyed) return
-    if ((code === 4015 || code < 4000) && this.key && this.resumes++ < 5) {
+    const resume = (code === 4015 || code < 4000) && this.key !== undefined
+    if ((resume || code === 4006 || code === 4009) && this.resumes++ < 5) {
+      if (!resume) this.key = undefined
       setTimeout(() => {
-        if (!this.destroyed && !this.ws) this.open(true)
+        if (!this.destroyed && !this.ws) this.open(resume)
       }, 1000)
       return
     }
     this.key = undefined
     const error = new DefeatError(CLOSE_REASONS[code] ?? `voice connection closed with code ${code}`)
-    if (code === 4014) this.lost = setTimeout(() => this.destroy(error), 5000)
-    else this.destroy(error)
+    if (code !== 4014) return void this.destroy(error)
+    this.token = undefined
+    this.lost = setTimeout(() => this.destroy(error), 5000)
   }
 
   private closeSocket(): void {
@@ -299,7 +350,8 @@ export class VoiceConnection {
 
   private sendOpus(opus: Uint8Array): void {
     if (!this.udp || !this.key || !this.remote) return
-    const packet = sealPacket(this.key, rtpHeader(this.sequence, this.timestamp, this.ssrc), opus, this.counter)
+    const frame = this.dave?.encrypt(opus) ?? opus
+    const packet = sealPacket(this.key, rtpHeader(this.sequence, this.timestamp, this.ssrc), frame, this.counter)
     this.sequence = (this.sequence + 1) & 0xffff
     this.counter = (this.counter + 1) >>> 0
     this.udp.send(packet, this.remote.port, this.remote.ip)
@@ -335,11 +387,11 @@ export class VoiceConnection {
         const samples = opusSamples(r.value)
         this.sendOpus(r.value)
         this.timestamp = (this.timestamp + samples) >>> 0
-        next += samples / 48
+        next = Math.max(next, performance.now() - 60) + samples / 48
         await sleep(next - performance.now())
       }
     } catch (e) {
-      ;(this.client.options.onError ?? console.error)(e)
+      if (!track.stopped) (this.client.options.onError ?? console.error)(e)
     } finally {
       void packets.return(undefined)
       if (talking && (this.track === track || !this.track)) await this.silence()
@@ -354,6 +406,7 @@ export class VoiceConnection {
   private stopTrack(): void {
     if (!this.track) return
     this.track.stopped = true
+    this.track.abort.abort()
     this.track = undefined
     this.current = undefined
     this.paused = false

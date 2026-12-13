@@ -165,11 +165,14 @@ describe("voice connection", () => {
     const file = join(mkdtempSync(join(tmpdir(), "voice-")), "a.ogg")
     writeFileSync(file, oggFile)
     try {
-      const { discord } = await start([
-        { name: "join", code: "$joinVC[500;;false;true]joined $voiceConnected" },
-        { name: "play", code: `$playAudio[${file.replaceAll("\\", "/")}]$isPlaying` },
-        { name: "leave", code: "$leaveVC[]left $voiceConnected" },
-      ])
+      const { discord } = await start(
+        [
+          { name: "join", code: "$joinVC[500;;false;true]joined $voiceConnected" },
+          { name: "play", code: `$playAudio[${file.replaceAll("\\", "/")}]$isPlaying` },
+          { name: "leave", code: "$leaveVC[]left $voiceConnected" },
+        ],
+        { allowUnsafe: true },
+      )
       const joined = reply(discord, "!join")
       await answerJoin(discord, voice.endpoint)
       expect((await joined)?.content).toBe("joined true")
@@ -181,7 +184,7 @@ describe("voice connection", () => {
       })
       expect(voice.received[0]).toEqual({
         op: 0,
-        d: { server_id: "400", user_id: "1", session_id: "vs", token: "vt", max_dave_protocol_version: 0 },
+        d: { server_id: "400", user_id: "1", session_id: "vs", token: "vt", max_dave_protocol_version: 1 },
       })
       expect(voice.received[1]?.d).toEqual({
         protocol: "udp",

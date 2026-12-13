@@ -6,14 +6,13 @@ export { DAVE_REQUIRED, VoiceConnection } from "@/discord/voice/connection"
 const registry = new WeakMap<DefeatClient, Map<string, VoiceConnection>>()
 
 const connections = (client: DefeatClient): Map<string, VoiceConnection> => {
-  let map = registry.get(client)
-  if (map) return map
-  const created = new Map<string, VoiceConnection>()
-  map = created
-  registry.set(client, created)
+  const existing = registry.get(client)
+  if (existing) return existing
+  const map = new Map<string, VoiceConnection>()
+  registry.set(client, map)
   client.listeners.add((event, data) => {
     const d = data as { guild_id?: string; user_id?: string }
-    const connection = d.guild_id ? created.get(d.guild_id) : undefined
+    const connection = d.guild_id ? map.get(d.guild_id) : undefined
     if (!connection) return
     if (event === "VOICE_STATE_UPDATE" && d.user_id === client.user?.id)
       connection.onVoiceState(data as Parameters<VoiceConnection["onVoiceState"]>[0])
