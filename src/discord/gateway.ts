@@ -11,6 +11,7 @@ export interface GatewayOptions {
   onError: (error: Error) => void
   onLifecycle?: (event: "shardDisconnect" | "shardReconnecting" | "shardError" | "debug", data: unknown) => void
   reconnectDelay?: number
+  shard?: [number, number]
 }
 
 export class Gateway {
@@ -26,6 +27,14 @@ export class Gateway {
   private sentAt = 0
   private destroyed = false
 
+  get shardId(): number {
+    return this.options.shard?.[0] ?? 0
+  }
+
+  get ready(): boolean {
+    return this.sessionId !== undefined && this.ws?.readyState === WebSocket.OPEN
+  }
+
   constructor(options: GatewayOptions) {
     this.options = options
   }
@@ -38,7 +47,7 @@ export class Gateway {
     const ws = new WebSocket(url)
     this.ws = ws
     this.options.onLifecycle?.("debug", `Connecting to ${url.host}${resume ? " (resume)" : ""}`)
-    ws.onerror = () => this.options.onLifecycle?.("shardError", { shardId: 0, error: "WebSocket error" })
+    ws.onerror = () => this.options.onLifecycle?.("shardError", { shardId: this.shardId, error: "WebSocket error" })
     ws.onmessage = (e) => this.onPayload(JSON.parse(String(e.data)) as GatewayReceivePayload, resume)
     ws.onclose = (e) => {
       if (this.ws === ws) this.onClose(e.code)
@@ -66,6 +75,7 @@ export class Gateway {
             token: this.options.token,
             intents: this.options.intents,
             properties: { os: "unknown", browser: "defeatscript", device: "defeatscript" },
+            shard: this.options.shard,
           })
         }
         return
@@ -124,7 +134,7 @@ export class Gateway {
   }
 
   private reconnect(resume: boolean): void {
-    this.options.onLifecycle?.("shardReconnecting", { shardId: 0 })
+    this.options.onLifecycle?.("shardReconnecting", { shardId: this.shardId })
     this.stopHeartbeat()
     const old = this.ws
     this.ws = undefined
@@ -135,7 +145,7 @@ export class Gateway {
   private onClose(code: number): void {
     this.stopHeartbeat()
     if (this.destroyed) return
-    this.options.onLifecycle?.("shardDisconnect", { shardId: 0, code })
+    this.options.onLifecycle?.("shardDisconnect", { shardId: this.shardId, code })
     if (FATAL_CLOSE_CODES.has(code)) {
       this.options.onError(new Error(`Gateway closed with code ${code}`))
       return

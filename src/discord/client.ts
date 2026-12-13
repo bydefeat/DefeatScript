@@ -44,6 +44,7 @@ export interface ClientOptions {
   reconnectDelay?: number
   store?: Store
   prefixCaseInsensitive?: boolean
+  shards?: number | "auto"
   timeout?: number
   respondOnEdit?: number
   restrictions?: { userIDs?: string[]; guildIDs?: string[] }
@@ -64,7 +65,7 @@ export class DefeatClient {
   user?: APIUser
   readyAt?: number
   readonly options: ClientOptions
-  private gateway?: Gateway
+  readonly gateways: Gateway[] = []
 
   constructor(options: ClientOptions) {
     this.options = options
@@ -84,7 +85,16 @@ export class DefeatClient {
   }
 
   get ping(): number {
-    return this.gateway?.ping ?? -1
+    const pings = this.gateways.map((g) => g.ping).filter((p) => p >= 0)
+    return pings.length ? Math.round(pings.reduce((a, b) => a + b) / pings.length) : -1
+  }
+
+  get shardCount(): number {
+    return Math.max(1, this.gateways.length)
+  }
+
+  shardFor(guild: string): number {
+    return Number((BigInt(guild) >> 22n) % BigInt(this.shardCount))
   }
 
   addCommands(...commands: Command[]): this {
@@ -108,38 +118,52 @@ export class DefeatClient {
   async login(): Promise<void> {
     for (const e of this.options.extensions ?? []) await e.setup?.(this)
     if (typeof this.options.commands === "string") this.addCommands(...(await loadCommands(this.options.commands)))
-    const { url } = await this.rest.request<{ url: string }>("GET", "/gateway/bot")
+    const gateway = await this.rest.request<{
+      url: string
+      shards?: number
+      session_start_limit?: { max_concurrency: number }
+    }>("GET", "/gateway/bot")
+    const wanted = this.options.shards
+    const total = typeof wanted === "number" ? wanted : (gateway.shards ?? 1)
+    const concurrency = gateway.session_start_limit?.max_concurrency ?? 1
     return new Promise<void>((resolve, reject) => {
-      let ready = false
-      this.gateway = new Gateway({
-        token: this.options.token,
-        intents: this.options.intents ?? this.intents(),
-        url,
-        reconnectDelay: this.options.reconnectDelay,
-        onError: (error) => (ready ? this.report(error) : reject(error)),
-        onLifecycle: (event, data) =>
-          this.runAll(event, { args: [], event: data, extras: event === "debug" ? data : undefined }),
-        onDispatch: (event, data) => {
-          if (event === "READY") {
-            this.user = (data as GatewayReadyDispatchData).user
-            this.readyAt = Date.now()
-            startSchedules(this)
-            ready = true
-            syncCommands(this).then(resolve, reject)
-          }
-          this.dispatch(event, data)
-        },
-      })
-      this.gateway.connect()
+      let ready = 0
+      for (let id = 0; id < total; id++) {
+        const shard = new Gateway({
+          token: this.options.token,
+          intents: this.options.intents ?? this.intents(),
+          url: gateway.url,
+          reconnectDelay: this.options.reconnectDelay,
+          shard: total > 1 ? [id, total] : undefined,
+          onError: (error) => (ready === total ? this.report(error) : reject(error)),
+          onLifecycle: (event, data) =>
+            this.runAll(event, { args: [], event: data, extras: event === "debug" ? data : undefined }),
+          onDispatch: (event, data) => {
+            if (event === "READY") {
+              this.user = (data as GatewayReadyDispatchData).user
+              if (++ready === total) {
+                this.readyAt = Date.now()
+                startSchedules(this)
+                syncCommands(this).then(resolve, reject)
+              }
+            }
+            this.dispatch(event, data, id)
+          },
+        })
+        this.gateways.push(shard)
+        setTimeout(() => shard.connect(), Math.floor(id / concurrency) * 5000)
+      }
     })
   }
 
-  gatewaySend(op: number, d: unknown): void {
-    this.gateway?.send(op, d)
+  gatewaySend(op: number, d: unknown, shard?: number): void {
+    const guild = (d as { guild_id?: string } | null)?.guild_id
+    const target = shard ?? (guild ? this.shardFor(guild) : undefined)
+    for (const g of this.gateways) if (target === undefined || g.shardId === target) g.send(op, d)
   }
 
   destroy(): void {
-    this.gateway?.destroy()
+    for (const g of this.gateways.splice(0)) g.destroy()
   }
 
   private intents(): number {
@@ -182,13 +206,13 @@ export class DefeatClient {
     return this.rest.request("GET", `/guilds/${guild}/members/${user}`)
   }
 
-  private dispatch(event: string, data: unknown): void {
-    for (const listener of this.listeners) listener(event, data, 0)
+  private dispatch(event: string, data: unknown, shard = 0): void {
+    for (const listener of this.listeners) listener(event, data, shard)
     const old = this.cache.previous(event, data)
     const { derived, suppress } = this.cache.derive(event, data)
     this.cache.update(event, data)
     for (const [name, payload, before] of derived) this.runAll(name, { args: [], event: payload, old: before })
-    if (event === "READY") this.runAll("shardReady", { args: [], event: { shardId: 0 } })
+    if (event === "READY") this.runAll("shardReady", { args: [], event: { shardId: shard } })
     const name = eventByDispatch.get(event)
     if (this.options.trackInvites && event === "GUILD_CREATE") this.track((data as { id: string }).id)
     if (!name || suppress) return

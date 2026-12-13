@@ -34,7 +34,11 @@ export function fakeDiscord() {
       }
       const route = routes.get(`${req.method} ${url.pathname.slice(4)}`)
       if (route !== undefined) return route === null ? new Response(null, { status: 204 }) : Response.json(route)
-      if (url.pathname === "/api/gateway/bot") return Response.json({ url: `ws://localhost:${server.port}/gateway` })
+      if (url.pathname === "/api/gateway/bot")
+        return Response.json({
+          url: `ws://localhost:${server.port}/gateway`,
+          session_start_limit: { max_concurrency: 16 },
+        })
       if (url.pathname === "/api/channels/429/messages" && rateLimited++ === 0) {
         return Response.json({ retry_after: 0.01, global: false }, { status: 429 })
       }

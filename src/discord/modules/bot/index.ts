@@ -97,6 +97,14 @@ const packageVersion = () => {
 
 const ACTIVITIES = ["Playing", "Streaming", "Listening", "Watching", "Custom", "Competing"] as const
 
+const optionalGuild = (ctx: Ctx) => {
+  try {
+    return contextGuild(ctx, "$shardID")
+  } catch {
+    return undefined
+  }
+}
+
 export default defineModule({
   name: "bot",
   functions: [
@@ -325,13 +333,30 @@ export default defineModule({
         })
       },
     }),
-    defineFunction({ name: "$shardCount", run: () => 1 }),
-    defineFunction({ name: "$shardID", brackets: false, args: [arg.string().optional()], run: () => 0 }),
+    defineFunction({ name: "$shardCount", run: (ctx) => discord(ctx).client.shardCount }),
+    defineFunction({
+      name: "$shardID",
+      brackets: false,
+      args: [arg.string().optional()],
+      run: (ctx, guild) => {
+        const id = guild || optionalGuild(ctx)
+        return id ? discord(ctx).client.shardFor(id) : 0
+      },
+    }),
     defineFunction({
       name: "$shardStatus",
       brackets: false,
       args: [arg.string().optional()],
-      run: (ctx) => (discord(ctx).client.user ? "Ready" : "Idle"),
+      run: (ctx, shard) => {
+        const g = discord(ctx).client.gateways.find((x) => x.shardId === Number(shard || 0))
+        return g?.ready ? "Ready" : "Idle"
+      },
+    }),
+    defineFunction({
+      name: "$shardPing",
+      brackets: false,
+      args: [arg.number().optional()],
+      run: (ctx, shard) => discord(ctx).client.gateways.find((x) => x.shardId === (shard ?? 0))?.ping ?? -1,
     }),
     defineFunction({
       name: "$updateApplicationCommands",

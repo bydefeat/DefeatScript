@@ -358,7 +358,7 @@ export default defineModule({
     getter("$guildWidgetChannelEnabled", (g) => g.widget_enabled ?? false),
     getter("$guildRawData", (g) => g),
     getter("$guildRoleCount", (g) => g.roles.length),
-    getter("$guildShardID", () => 0),
+    getter("$guildShardID", (g, ctx) => discord(ctx).client.shardFor(g.id)),
     getter(
       "$guildVanityCode",
       async (g, ctx) =>
