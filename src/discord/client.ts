@@ -139,7 +139,10 @@ export class DefeatClient {
     this.cache.update(event, data)
     const name = eventByDispatch.get(event)
     if (!name) return
-    if (name === "messageCreate") return this.onMessage(data as APIMessage)
+    if (name === "messageCreate") {
+      this.onMessage(data as APIMessage)
+      return
+    }
     const message = name === "messageUpdate" && (data as APIMessage).author ? (data as APIMessage) : undefined
     this.runAll(name, { args: [], event: data, message })
   }

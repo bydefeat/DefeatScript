@@ -330,9 +330,9 @@ describe("entities, cache and events", () => {
     ])
     expect(calls[0]?.body).toEqual({ delete_message_seconds: 60 })
     expect(calls[0]?.reason).toBe("spam%20bot")
-    expect(String((calls[2]?.body as { communication_disabled_until: string }).communication_disabled_until)).toMatch(
-      /^\d{4}-/,
-    )
+    expect(
+      String((calls[2]?.body as { communication_disabled_until?: string } | undefined)?.communication_disabled_until),
+    ).toMatch(/^\d{4}-/)
   })
 
   test("$editMessage, $deleteMessage and $react", async () => {
