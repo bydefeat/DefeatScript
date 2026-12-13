@@ -27,6 +27,7 @@ import sticker from "@/discord/modules/sticker"
 import unsafe from "@/discord/modules/unsafe"
 import user from "@/discord/modules/user"
 import variable from "@/discord/modules/variable"
+import voice from "@/discord/modules/voice"
 import webhook from "@/discord/modules/webhook"
 
 export const builtinModules = [
@@ -59,5 +60,6 @@ export const builtinModules = [
   unsafe,
   user,
   variable,
+  voice,
   webhook,
 ]

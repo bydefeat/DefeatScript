@@ -37,7 +37,7 @@ describe("gateway", () => {
     expect(discord.queries[0]).toBe("?v=10&encoding=json")
     const identify = discord.received.find((p) => p.op === 2)?.d as { token: string; intents: number }
     expect(identify.token).toBe("test-token")
-    expect(identify.intents).toBe(1 | (1 << 9) | (1 << 12) | (1 << 15))
+    expect(identify.intents).toBe(1 | (1 << 7) | (1 << 9) | (1 << 12) | (1 << 15))
   })
 
   test("heartbeats and measures ping", async () => {

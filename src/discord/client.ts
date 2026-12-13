@@ -167,7 +167,7 @@ export class DefeatClient {
   }
 
   private intents(): number {
-    let bits: number = Intents.Guilds
+    let bits: number = Intents.Guilds | Intents.GuildVoiceStates
     for (const c of this.commands) bits |= events[c.type].intents
     return bits
   }
