@@ -1,0 +1,40 @@
+{
+  "name": "@bydefeat/defeatscript",
+  "version": "0.0.0",
+  "description": "Lightweight, fast scripting language for Discord bots. Bun-first, runs on Node and Deno.",
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": "github:bydefeat/DefeatScript",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "default": "./dist/core/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "check:imports": "bash scripts/check-imports.sh",
+    "build": "rm -rf dist && bun build src/index.ts src/core/index.ts --root src --outdir dist --target node --format esm --splitting && tsc -p tsconfig.build.json && bun scripts/alias-dts.ts",
+    "smoke": "node examples/smoke.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}

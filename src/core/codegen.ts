@@ -1,0 +1,230 @@
+import { type CheckOptions, check } from "@/core/check"
+import type { Arg, Registry } from "@/core/define"
+import { type Compiled, type Ctx, type MaybePromise, type Program, type Result, Signal, then } from "@/core/runtime/run"
+import { looseEquals, stringify, truthy, type Value } from "@/core/runtime/value"
+import { type Call, DefeatError, type Expr, type Part } from "@/core/syntax/ast"
+import { parse, parseExpr } from "@/core/syntax/parser"
+
+export type CompileOptions = CheckOptions
+
+export function compile(source: string, registry: Registry, options: CompileOptions = {}): Program {
+  const ast = parse(source)
+  const errors = check(ast, registry, source, options)
+  if (errors.length) {
+    throw new AggregateError(errors, `${errors.length} error(s):\n${errors.map((e) => e.message).join("\n")}`)
+  }
+  return { source, code: new Codegen(registry, source).parts(ast) }
+}
+
+type ArgFn = (ctx: Ctx) => MaybePromise<unknown>
+
+class Codegen {
+  private readonly registry: Registry
+  private readonly source: string
+
+  constructor(registry: Registry, source: string) {
+    this.registry = registry
+    this.source = source
+  }
+
+  parts(parts: Part[]): Compiled {
+    if (parts.length === 0) return () => ""
+    if (parts.length === 1) return this.part(parts[0] as Part)
+    const fns = parts.map((p) => this.part(p))
+    return (ctx) => concat(fns, ctx, 0, "")
+  }
+
+  private part(p: Part): Compiled {
+    if (p.kind === "text") {
+      const value = p.value
+      return () => value
+    }
+    return this.call(p)
+  }
+
+  private call(call: Call): Compiled {
+    const def = this.registry.get(call.name)
+    if (!def) throw new DefeatError(`Unknown function ${call.name}`, call.span, this.source)
+    const specs = def.args ?? []
+    const given = call.args ?? []
+
+    const argFns: ArgFn[] = []
+    specs.forEach((spec, i) => {
+      if (spec.isRest) {
+        const rest = given.slice(i).map((parts, j) => this.arg(spec, parts, call, i + j))
+        argFns.push((ctx) => evalAll(rest, ctx, 0, new Array(rest.length)))
+      } else argFns.push(this.arg(spec, given[i], call, i))
+    })
+
+    const { name, span, props, negated, silent } = call
+    const source = this.source
+    const fn = def.run
+
+    const invoke = (ctx: Ctx, args: unknown[] | Signal): MaybePromise<Result | undefined | void> => {
+      if (args instanceof Signal) return args
+      try {
+        const r = fn(ctx, ...args)
+        return r instanceof Promise ? r.catch((e) => Promise.reject(wrap(e))) : r
+      } catch (e) {
+        throw wrap(e)
+      }
+    }
+    const wrap = (e: unknown) =>
+      e instanceof DefeatError
+        ? e
+        : new DefeatError(`${name}: ${e instanceof Error ? e.message : String(e)}`, span, source, { cause: e })
+
+    const finish = (r: Result | undefined | void): Result => {
+      if (r instanceof Signal) return r
+      let v: Value = r ?? null
+      for (const key of props) {
+        v =
+          v !== null && typeof v === "object" && Object.hasOwn(v, key)
+            ? ((v as Record<string, Value>)[key] ?? null)
+            : null
+      }
+      return negated ? "" : v
+    }
+
+    const body: Compiled = (ctx) => {
+      ctx.step(span)
+      return then(
+        then(evalAll(argFns, ctx, 0, new Array(argFns.length)), (args) => invoke(ctx, args)),
+        finish,
+      )
+    }
+    if (!silent) return body
+
+    const stop = (e: unknown) => {
+      if (e instanceof DefeatError) return new Signal("stop")
+      throw e
+    }
+    return (ctx) => {
+      try {
+        const r = body(ctx)
+        return r instanceof Promise ? r.catch(stop) : r
+      } catch (e) {
+        return stop(e)
+      }
+    }
+  }
+
+  private arg(spec: Arg, parts: Part[] | undefined, call: Call, index: number): ArgFn {
+    if (parts === undefined || (parts.length === 0 && spec.isOptional)) return () => undefined
+    if (spec.kind === "lazy") {
+      const code = this.parts(parts)
+      return (ctx) => () => code(ctx)
+    }
+    if (spec.kind === "expr") {
+      const code = this.expr(parseExpr(parts, this.source))
+      return (ctx) => then(code(ctx), (v) => (v instanceof Signal ? v : truthy(v)))
+    }
+    const code = this.parts(parts)
+    const kind = spec.kind
+    return (ctx) => then(code(ctx), (v) => (v instanceof Signal ? v : this.coerce(kind, v, call, index)))
+  }
+
+  private coerce(kind: Arg["kind"], v: Value, call: Call, index: number): Value {
+    if (kind === "any") return v
+    if (kind === "string") return stringify(v)
+    if (kind === "number") {
+      if (typeof v === "number") return v
+      const s = stringify(v)
+      const n = Number(s)
+      if (s.trim() !== "" && !Number.isNaN(n)) return n
+    } else if (kind === "bool") {
+      if (typeof v === "boolean") return v
+      if (v === "true" || v === "false") return v === "true"
+    }
+    throw new DefeatError(
+      `${call.name} expects a ${kind} for argument ${index + 1}, got "${stringify(v)}"`,
+      call.span,
+      this.source,
+    )
+  }
+
+  private expr(e: Expr): Compiled {
+    if (e.kind === "operand") {
+      const only = e.parts[0]
+      if (e.parts.length === 1 && only?.kind === "text") {
+        const v = e.quoted ? only.value : literal(only.value)
+        return () => v
+      }
+      return this.parts(e.parts)
+    }
+    if (e.kind === "unary") {
+      const operand = this.expr(e.operand)
+      return (ctx) => then(operand(ctx), (v) => (v instanceof Signal ? v : !truthy(v)))
+    }
+
+    const left = this.expr(e.left)
+    const right = this.expr(e.right)
+    const asBool = (v: Result) => (v instanceof Signal ? v : truthy(v))
+    if (e.op === "&&")
+      return (ctx) => then(left(ctx), (l) => (l instanceof Signal || !truthy(l) ? asBool(l) : then(right(ctx), asBool)))
+    if (e.op === "||")
+      return (ctx) => then(left(ctx), (l) => (l instanceof Signal || truthy(l) ? asBool(l) : then(right(ctx), asBool)))
+
+    const op = e.op
+    return (ctx) =>
+      then(left(ctx), (l) => {
+        if (l instanceof Signal) return l
+        return then(right(ctx), (r) => (r instanceof Signal ? r : compare(op, l, r)))
+      })
+  }
+}
+
+function literal(text: string): Value {
+  if (text === "true") return true
+  if (text === "false") return false
+  if (text === "null") return null
+  const n = Number(text)
+  return text.trim() !== "" && !Number.isNaN(n) ? n : text
+}
+
+function compare(op: string, a: Value, b: Value): boolean {
+  switch (op) {
+    case "==":
+      return looseEquals(a, b)
+    case "!=":
+      return !looseEquals(a, b)
+    case "<":
+      return Number(a) < Number(b)
+    case "<=":
+      return Number(a) <= Number(b)
+    case ">":
+      return Number(a) > Number(b)
+    default:
+      return Number(a) >= Number(b)
+  }
+}
+
+function concat(fns: Compiled[], ctx: Ctx, i: number, acc: string): MaybePromise<Result> {
+  for (; i < fns.length; i++) {
+    const v = (fns[i] as Compiled)(ctx)
+    if (v instanceof Promise) {
+      const next = i + 1
+      return v.then((r) => (r instanceof Signal ? r : concat(fns, ctx, next, acc + stringify(r))))
+    }
+    if (v instanceof Signal) return v
+    acc += stringify(v)
+  }
+  return acc
+}
+
+function evalAll(fns: ArgFn[], ctx: Ctx, i: number, out: unknown[]): MaybePromise<unknown[] | Signal> {
+  for (; i < fns.length; i++) {
+    const v = (fns[i] as ArgFn)(ctx)
+    if (v instanceof Promise) {
+      const at = i
+      return v.then((r) => {
+        if (r instanceof Signal) return r
+        out[at] = r
+        return evalAll(fns, ctx, at + 1, out)
+      })
+    }
+    if (v instanceof Signal) return v
+    out[i] = v
+  }
+  return out
+}
