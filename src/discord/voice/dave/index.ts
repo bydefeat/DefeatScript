@@ -1,6 +1,6 @@
 import { createCipheriv } from "node:crypto"
 import { deriveTreeSecret } from "@/discord/voice/dave/crypto"
-import { createMember, fail, Group, type Member, parseMessage } from "@/discord/voice/dave/mls"
+import { createMember, fail, Group, type Member, type Proposal, parseMessage } from "@/discord/voice/dave/mls"
 import { cat, equal, hex, Reader, u8, u64 } from "@/discord/voice/dave/tls"
 
 export const DAVE_VERSION = 1
@@ -38,6 +38,7 @@ export class DaveSession {
   readonly channelId: string
   private version = 0
   private group?: Group
+  private pending?: Group
   private readonly send: (op: number, d: unknown) => void
   private readonly sendBinary: (op: number, data: Uint8Array) => void
   private readonly onError: (error: unknown) => void
@@ -72,8 +73,11 @@ export class DaveSession {
   }
 
   onBinary(op: number, data: Uint8Array): void {
-    if (op === 25) this.externalSender = data
-    else if (op === 27) this.proposals(new Reader(data))
+    if (op === 25) {
+      this.externalSender = data
+      if (!this.group && !(this.pending && equal(this.pending.externalSenders[0] as Uint8Array, data)))
+        this.createPending()
+    } else if (op === 27) this.proposals(new Reader(data))
     else if (data.length >= 2 && op === 29) this.commit(new Reader(data).u16(), data.subarray(2))
     else if (data.length >= 2 && op === 30) this.welcome(new Reader(data).u16(), data.subarray(2))
   }
@@ -92,11 +96,26 @@ export class DaveSession {
   private init(version: number) {
     this.version = version
     this.group = undefined
+    this.pending = undefined
     this.member = undefined
     if (version > 0) {
       this.member = createMember(this.userId)
       this.sendBinary(26, this.member.keyPackage)
+      this.createPending()
     } else this.prepare(0, 0)
+  }
+
+  private createPending() {
+    this.pending =
+      this.member && this.externalSender
+        ? new Group(this.member, { groupId: u64(BigInt(this.channelId)), externalSender: this.externalSender })
+        : undefined
+  }
+
+  private check(p: Proposal) {
+    if (p.type !== 1) return
+    const id = BigInt(`0x${hex(p.leaf.identity)}`).toString()
+    if (id !== this.userId && !this.recognized.has(id)) throw new Error(`unexpected user ${id} in add proposal`)
   }
 
   private prepare(id: number, version: number) {
@@ -109,7 +128,7 @@ export class DaveSession {
     if (version === undefined) return
     this.transitions.delete(id)
     this.version = version
-    if (version === 0) this.group = undefined
+    if (version === 0) this.group = this.pending = undefined
     const base = this.group && senderBaseSecret(this.group, this.userId)
     if (base && this.ratchet && equal(base, this.ratchet.base)) return
     this.ratchet = base && { base, secret: base, generation: 0, key: deriveTreeSecret(base, "key", 0, 16) }
@@ -117,33 +136,35 @@ export class DaveSession {
   }
 
   private proposals(r: Reader) {
-    const group = this.group
+    const group = this.pending ?? this.group
     if (!group) return
     try {
+      const queue = new Map(group.proposals)
       if (r.u8() === 1) {
-        for (const ref of r.list((r) => r.vec())) group.proposals.delete(hex(ref))
-        return
-      }
-      const items = new Reader(r.vec())
-      const accepted = []
-      while (!items.done) {
-        const p = group.proposal(items)
-        if (!p.external) throw new Error("DAVE proposals must come from the voice gateway")
-        if (p.proposal.type === 1) {
-          const id = BigInt(`0x${hex(p.proposal.leaf.identity)}`).toString()
-          if (id !== this.userId && !this.recognized.has(id)) throw new Error(`unexpected user ${id} in add proposal`)
+        const refs = r.list((r) => hex(r.vec()))
+        if (new Set(refs).size !== refs.length || !refs.every((ref) => queue.delete(ref)))
+          throw new Error("cannot revoke an unknown DAVE proposal")
+      } else {
+        const items = new Reader(r.vec())
+        while (!items.done) {
+          const p = group.proposal(items)
+          if (!p.external) throw new Error("DAVE proposals must come from the voice gateway")
+          if (queue.has(hex(p.ref))) throw new Error("duplicate DAVE proposal")
+          queue.set(hex(p.ref), p.proposal)
         }
-        accepted.push(p)
       }
-      for (const p of accepted) group.proposals.set(hex(p.ref), p.proposal)
+      for (const p of queue.values()) this.check(p)
+      const out = queue.size ? group.prepareCommit(queue) : undefined
+      group.proposals = queue
+      if (out) this.sendBinary(28, out.welcome ? cat(out.commit, out.welcome) : out.commit)
     } catch (e) {
       this.onError(e)
     }
   }
 
   private commit(id: number, data: Uint8Array) {
-    const group = this.group
-    if (!group) return
+    const group = this.pending ?? this.group
+    if (!group || (!this.group && !group.proposals.size)) return
     try {
       const refs = (parseMessage(new Reader(data)).commit?.proposals ?? []).map((p) =>
         p.ref ? hex(p.ref) : fail("DAVE commits must reference proposals"),
@@ -154,8 +175,11 @@ export class DaveSession {
         !refs.every((r) => group.proposals.has(r))
       )
         throw new Error("DAVE commit does not cover the queued proposals")
-      if (group.commit(data)) this.prepare(id, this.version)
-      else this.init(this.version)
+      for (const p of group.proposals.values()) this.check(p)
+      if (!group.commit(data)) return this.init(this.version)
+      this.group = group
+      this.pending = this.member = undefined
+      this.prepare(id, this.version)
     } catch (e) {
       this.invalid(id, e)
     }
@@ -172,7 +196,7 @@ export class DaveSession {
       for (const user of group.identities)
         if (user !== this.userId && !this.recognized.has(user)) throw new Error(`unexpected user ${user} in welcome`)
       this.group = group
-      this.member = undefined
+      this.pending = this.member = undefined
       this.prepare(id, this.version)
     } catch (e) {
       this.invalid(id, e)

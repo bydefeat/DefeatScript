@@ -170,6 +170,8 @@ const fakeVoice = async (
     onIdentify?: (ws: Ws, n: number) => boolean
     discovery?: "ignore" | "short"
     afterReady?: (ws: Ws) => void
+    heartbeat?: number
+    ack?: boolean
   } = {},
 ) => {
   const key = Array.from({ length: 32 }, (_, i) => i)
@@ -198,9 +200,10 @@ const fakeVoice = async (
         const send = (op: number, d: unknown) => ws.send(JSON.stringify({ op, d }))
         if (p.op === 0) {
           if (opts.onIdentify?.(ws, ++identifies)) return
-          send(8, { heartbeat_interval: 30_000 })
+          send(8, { heartbeat_interval: opts.heartbeat ?? 30_000 })
           send(2, { ssrc: 42, ip: "127.0.0.1", port: udp.address().port, modes: ["aead_aes256_gcm_rtpsize"] })
         }
+        if (p.op === 3 && opts.ack) send(6, { t: p.d.t })
         if (p.op === 1) {
           send(4, { mode: p.d.data.mode, secret_key: key })
           opts.afterReady?.(ws)
@@ -237,6 +240,31 @@ describe("review: voice connection", () => {
       await joined
       await waitFor(() => errors.length > 0)
       expect(errors[0]).toBeInstanceOf(SyntaxError)
+    } finally {
+      voice.stop()
+    }
+  })
+
+  test("a heartbeat without an ACK closes the zombie socket and resumes", async () => {
+    const voice = await fakeVoice({ heartbeat: 50 })
+    try {
+      const { joined } = await connect(voice.endpoint)
+      await joined
+      await waitFor(() => voice.received.some((p) => p.op === 7), 3000)
+      expect(voice.received.find((p) => p.op === 7)?.d).toMatchObject({ server_id: "400", session_id: "vs" })
+    } finally {
+      voice.stop()
+    }
+  })
+
+  test("acknowledged heartbeats keep the socket", async () => {
+    const voice = await fakeVoice({ heartbeat: 50, ack: true })
+    try {
+      const { joined } = await connect(voice.endpoint)
+      await joined
+      await sleep(400)
+      expect(voice.received.filter((p) => p.op === 3).length).toBeGreaterThan(3)
+      expect(voice.received.some((p) => p.op === 7)).toBe(false)
     } finally {
       voice.stop()
     }

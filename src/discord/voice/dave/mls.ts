@@ -1,7 +1,9 @@
+import { randomBytes } from "node:crypto"
 import {
   decryptWithLabel,
   deriveKeyPair,
   deriveSecret,
+  encryptWithLabel,
   expandWithLabel,
   extract,
   generateKeyPair,
@@ -11,10 +13,11 @@ import {
   NH,
   openAead,
   refHash,
+  sealAead,
   signWithLabel,
   verifyWithLabel,
 } from "@/discord/voice/dave/crypto"
-import { cat, equal, hex, Reader, u8, u16, u32, u64, vec } from "@/discord/voice/dave/tls"
+import { cat, equal, hex, Reader, u8, u16, u32, u64, unhex, vec } from "@/discord/voice/dave/tls"
 
 const EMPTY = new Uint8Array(0)
 const ZERO = new Uint8Array(NH)
@@ -25,6 +28,8 @@ export interface Leaf {
   enc: Uint8Array
   sig: Uint8Array
   identity: Uint8Array
+  body: Uint8Array
+  extensions: Uint8Array
   source: number
   parentHash?: Uint8Array
   tbs: Uint8Array
@@ -40,7 +45,7 @@ export interface Parent {
 
 type TreeNode = Leaf | Parent | undefined
 
-export type Proposal = { type: 1; leaf: Leaf } | { type: 3; removed: number }
+export type Proposal = { type: 1; leaf: Leaf; init: Uint8Array; keyPackage: Uint8Array } | { type: 3; removed: number }
 
 export const fail = (message: string): never => {
   throw new Error(message)
@@ -96,22 +101,26 @@ export const treeHash = (nodes: TreeNode[], x = root(nodes)): Uint8Array => {
   )
 }
 
-const parseLeaf = (r: Reader): Leaf => {
+export const parseLeaf = (r: Reader): Leaf => {
   const start = r.pos
   const enc = r.vec()
+  const bodyStart = r.pos
   const sig = r.vec()
   if (r.u16() !== 1) fail("only basic MLS credentials are supported")
   const identity = r.vec()
   for (let i = 0; i < 5; i++) r.vec()
+  const body = r.since(bodyStart)
   const source = r.u8()
   let parentHash: Uint8Array | undefined
   if (source === 1) r.bytes(16)
   else if (source === 3) parentHash = r.vec()
   else if (source !== 2) fail("invalid leaf node source")
+  const extStart = r.pos
   r.vec()
+  const extensions = r.since(extStart)
   const tbs = r.since(start)
   const signature = r.vec()
-  return { kind: 1, raw: r.since(start), enc, sig, identity, source, parentHash, tbs, signature }
+  return { kind: 1, raw: r.since(start), enc, sig, identity, body, extensions, source, parentHash, tbs, signature }
 }
 
 const verifyLeaf = (leaf: Leaf, groupId: Uint8Array, index: number) => {
@@ -139,20 +148,32 @@ export const parseTree = (data: Uint8Array): TreeNode[] => {
   return nodes
 }
 
+export const serializeTree = (nodes: TreeNode[]) => {
+  let end = nodes.length - 1
+  while (end > 0 && !nodes[end]) end -= 2
+  return vec(
+    cat(
+      ...nodes
+        .slice(0, end + 1)
+        .map((n) => (n ? cat(u8(1), u8(n.kind), n.kind === 1 ? n.raw : parentBytes(n)) : u8(0))),
+    ),
+  )
+}
+
 const parseProposal = (r: Reader): Proposal => {
   const type = r.u16()
   if (type === 3) return { type, removed: r.u32() }
   if (type !== 1) fail(`unsupported MLS proposal type ${type}`)
   const start = r.pos
   if (r.u16() !== 1 || r.u16() !== 2) fail("unsupported key package version or cipher suite")
-  r.vec()
+  const init = r.vec()
   const leaf = parseLeaf(r)
   r.vec()
   const tbs = r.since(start)
   if (leaf.source !== 1 || !verifyWithLabel(leaf.sig, "KeyPackageTBS", tbs, r.vec()))
     fail("invalid key package signature")
   verifyLeaf(leaf, EMPTY, 0)
-  return { type: 1, leaf }
+  return { type: 1, leaf, init, keyPackage: r.since(start) }
 }
 
 export const parseCommit = (r: Reader) => ({
@@ -201,13 +222,13 @@ export const parseMessage = (r: Reader) => {
   }
 }
 
-const remove = (nodes: TreeNode[], l: number) => {
+export const remove = (nodes: TreeNode[], l: number) => {
   if (nodes[2 * l]?.kind !== 1) fail("remove proposal for a blank leaf")
   for (const x of [2 * l, ...directPath(nodes, 2 * l)]) nodes[x] = undefined
   while (nodes.length > 1 && nodes.slice(root(nodes) + 1).every((n) => !n)) nodes.length = root(nodes)
 }
 
-const add = (nodes: TreeNode[], leaf: Leaf) => {
+export const add = (nodes: TreeNode[], leaf: Leaf) => {
   let x = nodes.findIndex((n, i) => i % 2 === 0 && !n)
   if (x < 0) {
     x = nodes.length + 1
@@ -297,6 +318,56 @@ export const mergePath = (
   )
 }
 
+export const createPath = (
+  nodes: TreeNode[],
+  privs: Map<number, Uint8Array>,
+  me: number,
+  sign: (tbs: Uint8Array) => Uint8Array,
+  added: number[],
+  context: (treeHash: Uint8Array) => Uint8Array,
+) => {
+  const fdp = filteredPath(nodes, me)
+  for (const x of directPath(nodes, me)) {
+    nodes[x] = undefined
+    privs.delete(x)
+  }
+  let secret: Uint8Array = randomBytes(NH)
+  const leafKey = deriveKeyPair(deriveSecret(secret, "node"))
+  const secrets = fdp.map((p) => {
+    secret = deriveSecret(secret, "path")
+    const pair = deriveKeyPair(deriveSecret(secret, "node"))
+    nodes[p.node] = { kind: 2, enc: pair.pub, parentHash: EMPTY, unmerged: [] }
+    privs.set(p.node, pair.priv)
+    return secret
+  })
+  let parentHash = EMPTY
+  for (const { node, copath } of fdp.toReversed()) {
+    const p = nodes[node] as Parent
+    p.parentHash = parentHash
+    parentHash = hash(vec(p.enc), vec(parentHash), vec(treeHash(nodes, copath)))
+  }
+  const old = nodes[me] as Leaf
+  const tbs = cat(vec(leafKey.pub), old.body, u8(3), vec(parentHash), old.extensions)
+  const leaf = parseLeaf(new Reader(cat(tbs, vec(sign(tbs)))))
+  nodes[me] = leaf
+  privs.set(me, leafKey.priv)
+  for (const x of [...privs.keys()]) if (!nodes[x]) privs.delete(x)
+  const ctx = context(treeHash(nodes))
+  const sealed = fdp.map((p, i) => {
+    const targets = resolution(nodes, p.copath).filter((x) => !added.includes(x))
+    const ciphertexts = targets.map((x) => {
+      const s = encryptWithLabel((nodes[x] as Leaf | Parent).enc, "UpdatePathNode", ctx, secrets[i] as Uint8Array)
+      return cat(vec(s.kem), vec(s.ciphertext))
+    })
+    return cat(vec((nodes[p.node] as Parent).enc), vec(cat(...ciphertexts)))
+  })
+  return {
+    path: cat(leaf.raw, vec(cat(...sealed))),
+    commitSecret: deriveSecret(secret, "path"),
+    pathSecret: (x: number) => secrets[fdp.findIndex((p) => covers(p.copath, x))],
+  }
+}
+
 export interface Member {
   sig: KeyPair
   enc: KeyPair
@@ -338,8 +409,29 @@ export class Group {
   interim: Uint8Array
   secrets: ReturnType<typeof keySchedule>
   proposals = new Map<string, Proposal>()
+  outbound: { commit: Uint8Array; next: Partial<Group> }[] = []
+  private readonly signKey: Uint8Array
 
-  constructor(member: Member, welcome: Uint8Array, tree?: Uint8Array, psks = new Map<string, Uint8Array>()) {
+  constructor(
+    member: Member,
+    welcome: Uint8Array | { groupId: Uint8Array; externalSender: Uint8Array },
+    tree?: Uint8Array,
+    psks = new Map<string, Uint8Array>(),
+  ) {
+    this.signKey = member.sig.priv
+    if (!(welcome instanceof Uint8Array)) {
+      this.groupId = welcome.groupId
+      this.externalSenders = [welcome.externalSender]
+      this.extensions = vec(cat(u16(5), vec(vec(welcome.externalSender))))
+      this.nodes = [parseLeaf(new Reader(member.leaf))]
+      this.me = 0
+      this.epoch = 0n
+      this.cth = EMPTY
+      this.privs.set(0, member.enc.priv)
+      this.secrets = keySchedule(randomBytes(NH), this.context)
+      this.interim = hash(vec(mac(this.secrets.confirm, EMPTY)))
+      return
+    }
     const w = new Reader(welcome)
     if (w.u16() !== 2) fail("unexpected MLS cipher suite")
     const ref = refHash("MLS 1.0 KeyPackage Reference", member.keyPackage)
@@ -453,7 +545,79 @@ export class Group {
     return { ref, proposal: m.proposal as Proposal, external: m.senderType === 2 }
   }
 
+  prepareCommit(queue = this.proposals): { commit: Uint8Array; welcome?: Uint8Array } {
+    const proposals = [...queue.values()]
+    const nodes = [...this.nodes]
+    for (const p of proposals) if (p.type === 3) remove(nodes, p.removed)
+    if (!nodes[this.me]) fail("cannot commit the removal of this member")
+    const joiners = proposals.flatMap((p) => (p.type === 1 ? [p] : []))
+    const added = joiners.map((p) => add(nodes, p.leaf))
+    identities(nodes)
+    const epoch = this.epoch + 1n
+    const privs = new Map(this.privs)
+    let commitSecret: Uint8Array = ZERO
+    let path: Uint8Array = u8(0)
+    let pathSecret = (_: number): Uint8Array | undefined => undefined
+    if (!proposals.length || proposals.some((p) => p.type === 3)) {
+      const made = createPath(
+        nodes,
+        privs,
+        this.me,
+        (tbs) => signWithLabel(this.signKey, "LeafNodeTBS", cat(tbs, vec(this.groupId), u32(this.me / 2))),
+        added,
+        (tree) => groupContext(this.groupId, epoch, tree, this.cth, this.extensions),
+      )
+      commitSecret = made.commitSecret
+      path = cat(u8(1), made.path)
+      pathSecret = made.pathSecret
+    } else for (const x of [...privs.keys()]) if (!nodes[x]) privs.delete(x)
+    const refs = [...queue.keys()].map((ref) => cat(u8(2), vec(unhex(ref))))
+    const content = cat(
+      vec(this.groupId),
+      u64(this.epoch),
+      u8(1),
+      u32(this.me / 2),
+      vec(EMPTY),
+      u8(3),
+      vec(cat(...refs)),
+      path,
+    )
+    const tbs = cat(u16(1), u16(1), content, this.context)
+    const signature = signWithLabel(this.signKey, "FramedContentTBS", tbs)
+    const cth = hash(this.interim, cat(u16(1), content, vec(signature)))
+    const context = groupContext(this.groupId, epoch, treeHash(nodes), cth, this.extensions)
+    const joiner = expandWithLabel(extract(this.secrets.init, commitSecret), "joiner", context, NH)
+    const secrets = keySchedule(joiner, context)
+    const tag = mac(secrets.confirm, cth)
+    const auth = cat(vec(signature), vec(tag))
+    const commit = cat(u16(1), u16(1), content, auth, vec(mac(this.secrets.membership, cat(tbs, auth))))
+    this.outbound = [
+      ...this.outbound.slice(-15),
+      { commit, next: { nodes, privs, epoch, cth, secrets, interim: hash(cth, vec(tag)) } },
+    ]
+    if (!joiners.length) return { commit }
+    const infoTbs = cat(context, vec(cat(u16(2), vec(serializeTree(nodes)))), vec(tag), u32(this.me / 2))
+    const info = cat(infoTbs, vec(signWithLabel(this.signKey, "GroupInfoTBS", infoTbs)))
+    const key = expandWithLabel(secrets.welcome, "key", EMPTY, 16)
+    const nonce = expandWithLabel(secrets.welcome, "nonce", EMPTY, 12)
+    const encrypted = sealAead(key, nonce, info)
+    const entries = joiners.map((p, i) => {
+      const secret = pathSecret(added[i] as number)
+      const groupSecrets = cat(vec(joiner), secret ? cat(u8(1), vec(secret)) : u8(0), vec(EMPTY))
+      const sealed = encryptWithLabel(p.init, "Welcome", encrypted, groupSecrets)
+      return cat(vec(refHash("MLS 1.0 KeyPackage Reference", p.keyPackage)), vec(sealed.kem), vec(sealed.ciphertext))
+    })
+    return { commit, welcome: cat(u16(2), vec(cat(...entries)), vec(encrypted)) }
+  }
+
   commit(data: Uint8Array): boolean {
+    const own = this.outbound.find((o) => equal(o.commit, data))
+    if (own) {
+      Object.assign(this, own.next, { outbound: [] })
+      this.proposals.clear()
+      return true
+    }
+    if (this.epoch === 0n) fail("unexpected commit before welcome")
     const m = parseMessage(new Reader(data))
     const commit = m.commit ?? fail("expected an MLS commit")
     if (m.senderType !== 1) fail("MLS commits must come from a member")
@@ -465,8 +629,8 @@ export class Group {
     const committer = 2 * m.sender
     const before = nodes[committer] as Leaf
     for (const p of proposals) if (p.type === 3) remove(nodes, p.removed)
-    const added = proposals.flatMap((p) => (p.type === 1 ? [add(nodes, p.leaf)] : []))
     if (!nodes[this.me]) return false
+    const added = proposals.flatMap((p) => (p.type === 1 ? [add(nodes, p.leaf)] : []))
     identities(nodes)
     const epoch = this.epoch + 1n
     const privs = new Map(this.privs)
@@ -488,7 +652,7 @@ export class Group {
       context,
     )
     if (!equal(mac(secrets.confirm, cth), m.confirmationTag)) fail("invalid commit confirmation tag")
-    Object.assign(this, { nodes, privs, epoch, cth, secrets, interim: hash(cth, vec(m.confirmationTag)) })
+    Object.assign(this, { nodes, privs, epoch, cth, secrets, interim: hash(cth, vec(m.confirmationTag)), outbound: [] })
     this.proposals.clear()
     return true
   }

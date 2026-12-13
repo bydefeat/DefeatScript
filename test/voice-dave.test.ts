@@ -4,7 +4,7 @@ import { createSocket } from "node:dgram"
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { encryptFrame, uleb128 } from "@/discord/voice/dave"
+import { encryptFrame, senderBaseSecret, uleb128 } from "@/discord/voice/dave"
 import {
   decryptWithLabel,
   deriveKeyPair,
@@ -22,7 +22,9 @@ import {
   verifyWithLabel,
 } from "@/discord/voice/dave/crypto"
 import {
+  add,
   createMember,
+  createPath,
   Group,
   groupContext,
   keySchedule,
@@ -31,8 +33,12 @@ import {
   mergePath,
   parent,
   parseCommit,
+  parseLeaf,
+  parseMessage,
   parseTree,
+  remove,
   right,
+  serializeTree,
   sibling,
   treeHash,
 } from "@/discord/voice/dave/mls"
@@ -274,6 +280,53 @@ describe("mls vectors (cipher suite 2)", () => {
       }
     }
   })
+
+  test("treekem: new update paths decrypt for every other leaf", () => {
+    for (const v of vectors.treekem) {
+      const tree = parseTree(b(v.ratchet_tree))
+      const context = (th: Uint8Array) =>
+        groupContext(b(v.group_id), BigInt(v.epoch), th, b(v.confirmed_transcript_hash), u8(0))
+      for (const sender of v.leaves_private) {
+        const nodes = [...tree]
+        const made = createPath(
+          nodes,
+          new Map(),
+          2 * sender.index,
+          (tbs) => signWithLabel(b(sender.signature_priv), "LeafNodeTBS", tbs),
+          [],
+          context,
+        )
+        const path = parseCommit(new Reader(cat(u8(0), u8(1), made.path))).path
+        if (!path) throw new Error("no path")
+        for (const leaf of v.leaves_private) {
+          if (leaf === sender) continue
+          const theirs = [...tree]
+          const privs = new Map<number, Uint8Array>([[2 * leaf.index, b(leaf.encryption_priv)]])
+          for (const p of leaf.path_secrets)
+            privs.set(p.node, deriveKeyPair(deriveSecret(b(p.path_secret), "node")).priv)
+          const secret = mergePath(theirs, privs, 2 * leaf.index, 2 * sender.index, path, [], context)
+          expect(h(secret)).toBe(h(made.commitSecret))
+          expect(h(treeHash(theirs))).toBe(h(treeHash(nodes)))
+        }
+      }
+    }
+  })
+
+  test("tree operations: add and remove, serialized trees (cipher suite 1 trees)", () => {
+    for (const v of vectors["tree-operations"]) {
+      const nodes = parseTree(b(v.tree_before))
+      expect(h(treeHash(nodes))).toBe(v.tree_hash_before)
+      const r = new Reader(b(v.proposal))
+      if (r.u16() === 3) remove(nodes, r.u32())
+      else {
+        r.bytes(4)
+        r.vec()
+        add(nodes, parseLeaf(r))
+      }
+      expect(h(serializeTree(nodes))).toBe(v.tree_after)
+      expect(h(treeHash(nodes))).toBe(v.tree_hash_after)
+    }
+  })
 })
 
 const keyPackageLeaf = (kp: Uint8Array) => {
@@ -329,6 +382,21 @@ describe("dave frames", () => {
     expect(() => daveOpen(key, frame)).toThrow()
   })
 })
+
+const externalProposal = (external: { priv: Uint8Array }, epoch: bigint, proposal: Uint8Array, groupId = u64(500n)) => {
+  const content = cat(vec(groupId), u64(epoch), u8(2), u32(0), vec(new Uint8Array(0)), u8(2), proposal)
+  const auth = vec(signWithLabel(external.priv, "FramedContentTBS", cat(u16(1), u16(1), content)))
+  return {
+    message: cat(u16(1), u16(1), content, auth),
+    ref: refHash("MLS 1.0 Proposal Reference", cat(u16(1), content, auth)),
+  }
+}
+
+const splitCommitWelcome = (data: Uint8Array) => {
+  const r = new Reader(data)
+  parseMessage(r)
+  return { commit: data.subarray(0, r.pos), welcome: r.done ? undefined : data.subarray(r.pos) }
+}
 
 const peer = (userId: string, external: { priv: Uint8Array; pub: Uint8Array }) => {
   const me = createMember(userId)
@@ -390,14 +458,7 @@ const peer = (userId: string, external: { priv: Uint8Array; pub: Uint8Array }) =
       const ref = refHash("MLS 1.0 KeyPackage Reference", keyPackage)
       return cat(u16(2), vec(cat(vec(ref), vec(secrets.kem), vec(secrets.ciphertext))), vec(encrypted))
     },
-    propose(proposal: Uint8Array) {
-      const content = cat(vec(groupId), u64(state.epoch), u8(2), u32(0), vec(new Uint8Array(0)), u8(2), proposal)
-      const auth = vec(signWithLabel(external.priv, "FramedContentTBS", cat(u16(1), u16(1), content)))
-      return {
-        message: cat(u16(1), u16(1), content, auth),
-        ref: refHash("MLS 1.0 Proposal Reference", cat(u16(1), content, auth)),
-      }
-    },
+    propose: (proposal: Uint8Array) => externalProposal(external, state.epoch, proposal),
     commitAdd(ref: Uint8Array, keyPackage: Uint8Array) {
       const nodes = [...state.nodes, undefined, leafNode(keyPackageLeaf(keyPackage).leaf), undefined, undefined]
       return sealCommit(cat(vec(cat(u8(2), vec(ref))), u8(0)), nodes, new Uint8Array(32))
@@ -431,7 +492,7 @@ const peer = (userId: string, external: { priv: Uint8Array; pub: Uint8Array }) =
   }
 }
 
-const fakeDaveVoice = async () => {
+const fakeDaveVoice = async (welcome = true) => {
   const key = Array.from({ length: 32 }, (_, i) => i)
   const external = generateKeyPair()
   const alice = peer("2", external)
@@ -461,7 +522,8 @@ const fakeDaveVoice = async () => {
         if (typeof raw !== "string") {
           const data = new Uint8Array(raw)
           binary.push({ op: data[0] as number, data: data.subarray(1) })
-          if (data[0] === 26 && binary.length === 1) sendBinary(30, cat(u16(5), alice.welcome(data.subarray(1))))
+          if (welcome && data[0] === 26 && binary.length === 1)
+            sendBinary(30, cat(u16(5), alice.welcome(data.subarray(1))))
           return
         }
         const p = JSON.parse(raw)
@@ -481,6 +543,7 @@ const fakeDaveVoice = async () => {
   })
   return {
     key: new Uint8Array(key),
+    external,
     alice,
     received,
     binary,
@@ -551,6 +614,7 @@ describe("dave voice flow", () => {
       voice.sendBinary(27, cat(u8(0), vec(remove.message)))
       voice.sendBinary(29, cat(u16(7), voice.alice.commitRemove(remove.ref)))
       await waitFor(() => voice.received.some((p) => p.op === 23 && p.d.transition_id === 7))
+      expect(voice.binary.map((m) => m.op)).toEqual([26, 28, 28])
       const epoch3 = deriveTreeSecret(voice.alice.sender("1"), "key", 0, 16)
       expect((await played()).map((f) => daveOpen(epoch3, f))).toEqual(
         frames.map((data, i) => ({ nonce: i + 1, data })),
@@ -560,14 +624,125 @@ describe("dave voice flow", () => {
       voice.sendBinary(29, cat(u16(8), Buffer.from("garbage")))
       await waitFor(() => voice.received.some((p) => p.op === 31))
       expect(voice.received.find((p) => p.op === 31)?.d).toEqual({ transition_id: 8 })
-      await waitFor(() => voice.binary.length === 2)
-      expect(voice.binary[1]?.op).toBe(26)
+      const keyPackages = () => voice.binary.filter((m) => m.op === 26).length
+      await waitFor(() => keyPackages() === 2)
       expect(errors.length).toBe(1)
 
       voice.send(24, { epoch: 1, protocol_version: 1 })
-      await waitFor(() => voice.binary.length === 3)
+      await waitFor(() => keyPackages() === 3)
       voice.send(21, { transition_id: 0, protocol_version: 0 })
       expect(await played()).toEqual(frames)
+    } finally {
+      voice.stop()
+    }
+  })
+})
+
+describe("dave commits", () => {
+  const external = generateKeyPair()
+  const externalSender = cat(vec(external.pub), u16(1), vec("voice"))
+  const deliver = (groups: Group[], epoch: bigint, proposals: Uint8Array[]) => {
+    const messages = proposals.map((p) => externalProposal(external, epoch, p).message)
+    for (const g of groups)
+      for (const m of messages) {
+        const p = g.proposal(new Reader(m))
+        g.proposals.set(hex(p.ref), p.proposal)
+      }
+  }
+  const agree = (groups: Group[]) => {
+    const [first, ...rest] = groups.map((g) => [h(g.authenticator), h(senderBaseSecret(g, "1")), g.epoch])
+    for (const x of rest) expect(x).toEqual(first as (string | bigint)[])
+  }
+
+  test("a sole member creates the group, commits adds and removes, joiners and followers agree", () => {
+    const [bot, carol, dave, erin, frank] = ["1", "3", "4", "5", "6"].map(createMember) as [
+      Member,
+      Member,
+      Member,
+      Member,
+      Member,
+    ]
+    const add = (m: Member) => cat(u16(1), m.keyPackage)
+    const me = new Group(bot, { groupId: u64(500n), externalSender })
+    expect(me.epoch).toBe(0n)
+
+    deliver([me], 0n, [add(carol)])
+    const first = me.prepareCommit()
+    expect(parseMessage(new Reader(first.commit)).commit?.path).toBeUndefined()
+    expect(() => new Group(bot, { groupId: u64(500n), externalSender }).commit(first.commit)).toThrow(
+      "unexpected commit before welcome",
+    )
+    expect(me.commit(first.commit)).toBe(true)
+    const c = new Group(carol, first.welcome as Uint8Array)
+    expect(c.externalSenders.map(h)).toEqual([h(externalSender)])
+    expect(c.identities).toEqual(["1", "3"])
+    agree([me, c])
+
+    deliver([me, c], 1n, [add(dave), add(erin)])
+    me.prepareCommit()
+    const second = c.prepareCommit()
+    expect(me.commit(second.commit)).toBe(true)
+    expect(me.outbound).toEqual([])
+    expect(c.commit(second.commit)).toBe(true)
+    const d = new Group(dave, second.welcome as Uint8Array)
+    const e = new Group(erin, second.welcome as Uint8Array)
+    agree([me, c, d, e])
+
+    deliver([me, c, d, e], 2n, [cat(u16(3), u32(1)), add(frank)])
+    const third = me.prepareCommit()
+    expect(parseMessage(new Reader(third.commit)).commit?.path).toBeDefined()
+    expect(me.commit(third.commit)).toBe(true)
+    expect(c.commit(third.commit)).toBe(false)
+    expect(d.commit(third.commit)).toBe(true)
+    expect(e.commit(third.commit)).toBe(true)
+    const f = new Group(frank, third.welcome as Uint8Array)
+    expect(f.identities).toEqual(["1", "6", "4", "5"])
+    agree([me, d, e, f])
+
+    deliver([me, d, e, f], 3n, [cat(u16(3), u32(2))])
+    const fourth = e.prepareCommit()
+    expect(fourth.welcome).toBeUndefined()
+    for (const g of [me, e, f]) expect(g.commit(fourth.commit)).toBe(true)
+    agree([me, e, f])
+  })
+
+  test("the bot alone commits a user's add, applies it on announce and encrypts with the new epoch", async () => {
+    const voice = await fakeDaveVoice(false)
+    const file = join(mkdtempSync(join(tmpdir(), "dave-")), "a.ogg")
+    writeFileSync(file, oggFile)
+    try {
+      const { discord, errors } = await start(
+        [
+          { name: "join", code: "$joinVC[500]joined" },
+          { name: "play", code: `$playAudio[${file.replaceAll("\\", "/")}]ok` },
+        ],
+        { allowUnsafe: true },
+      )
+      const joined = reply(discord, "!join")
+      await waitFor(() => discord.received.some((p) => p.op === 4))
+      discord.dispatch("VOICE_STATE_UPDATE", { guild_id: "400", channel_id: "500", user_id: "1", session_id: "vs" })
+      discord.dispatch("VOICE_SERVER_UPDATE", { guild_id: "400", token: "vt", endpoint: voice.endpoint })
+      expect((await joined)?.content).toBe("joined")
+      await waitFor(() => voice.binary.some((m) => m.op === 26))
+      await new Promise((r) => setTimeout(r, 50))
+
+      const carol = createMember("3")
+      voice.send(11, { user_ids: ["3"] })
+      voice.sendBinary(27, cat(u8(0), vec(externalProposal(voice.external, 0n, cat(u16(1), carol.keyPackage)).message)))
+      await waitFor(() => voice.binary.some((m) => m.op === 28))
+      const { commit, welcome } = splitCommitWelcome(voice.binary.find((m) => m.op === 28)?.data as Uint8Array)
+      const group = new Group(carol, welcome as Uint8Array)
+      voice.sendBinary(29, cat(u16(9), commit))
+      await waitFor(() => voice.received.some((p) => p.op === 23 && p.d.transition_id === 9))
+      await new Promise((r) => setTimeout(r, 50))
+
+      const before = voice.rtp.length
+      await reply(discord, "!play")
+      await waitFor(() => voice.rtp.length === before + 8)
+      const out = voice.rtp.slice(before, before + 3).map((p) => transportOpen(voice.key, p))
+      const key = deriveTreeSecret(senderBaseSecret(group, "1"), "key", 0, 16)
+      expect(out.map((f) => daveOpen(key, f))).toEqual(frames.map((data, i) => ({ nonce: i + 1, data })))
+      expect(errors).toEqual([])
     } finally {
       voice.stop()
     }

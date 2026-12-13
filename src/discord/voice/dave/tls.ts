@@ -107,3 +107,5 @@ export class Reader {
     return this.data.subarray(start, this.pos)
   }
 }
+
+export const unhex = (s: string) => new Uint8Array(Buffer.from(s, "hex"))

@@ -66,6 +66,7 @@ export class VoiceConnection {
   private key?: Uint8Array
   private seqAck = -1
   private heartbeat?: ReturnType<typeof setInterval>
+  private acked = true
   private lost?: ReturnType<typeof setTimeout>
   private resumes = 0
   private sequence = 0
@@ -242,10 +243,19 @@ export class VoiceConnection {
     switch (op) {
       case 8:
         clearInterval(this.heartbeat)
-        this.heartbeat = setInterval(
-          () => this.send(3, { t: Date.now(), seq_ack: this.seqAck }),
-          d.heartbeat_interval as number,
-        )
+        this.acked = true
+        this.heartbeat = setInterval(() => {
+          if (!this.acked) {
+            const ws = this.ws
+            this.onClose(1006)
+            return ws?.close()
+          }
+          this.acked = false
+          this.send(3, { t: Date.now(), seq_ack: this.seqAck })
+        }, d.heartbeat_interval as number)
+        return
+      case 6:
+        this.acked = true
         return
       case 2:
         this.discover(d as { ssrc: number; ip: string; port: number; modes: string[] }).catch((e) => this.destroy(e))
