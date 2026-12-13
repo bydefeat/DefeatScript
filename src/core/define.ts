@@ -2,7 +2,7 @@ import type { Ctx, MaybePromise, Result, Signal } from "@/core/runtime/run"
 import type { Value } from "@/core/runtime/value"
 import { DefeatError } from "@/core/syntax/ast"
 
-export type ArgKind = "string" | "number" | "bool" | "any" | "array" | "expr" | "lazy" | "lazyExpr" | "enum"
+export type ArgKind = "string" | "number" | "bool" | "any" | "array" | "expr" | "lazy" | "lazyExpr" | "enum" | "source"
 
 export type Lazy = () => MaybePromise<Result>
 export type LazyExpr = () => MaybePromise<boolean | Signal>
@@ -17,6 +17,7 @@ interface KindType {
   lazy: Lazy
   lazyExpr: LazyExpr
   enum: string
+  source: string
 }
 
 export class Arg<K extends ArgKind = ArgKind, O extends boolean = boolean, R extends boolean = boolean> {
@@ -54,6 +55,7 @@ export const arg = {
   lazy: () => make("lazy"),
   lazyExpr: () => make("lazyExpr"),
   enum: (values: readonly string[]) => make("enum", values),
+  source: () => make("source"),
 }
 
 type ArgValue<A> =

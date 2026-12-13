@@ -6,7 +6,7 @@ import type {
   APIUser,
   GatewayReadyDispatchData,
 } from "discord-api-types/v10"
-import { compile, type FunctionDef, type Module, Registry, run, stdlib } from "@/core"
+import { type Ctx, compile, type FunctionDef, type Module, type Program, Registry, run, stdlib, then } from "@/core"
 import { Cache } from "@/discord/cache"
 import { loadCommands } from "@/discord/commands/loader"
 import { type Command, type CompiledCommand, matchPrefix, splitCommand } from "@/discord/commands/prefix"
@@ -16,7 +16,10 @@ import { type EventName, eventByDispatch, events, Intents } from "@/discord/even
 import { Gateway } from "@/discord/gateway"
 import { handleInteraction, notify, syncCommands } from "@/discord/interactions"
 import { builtinModules } from "@/discord/modules"
+import { trackInvites } from "@/discord/modules/invite"
 import { Rest } from "@/discord/rest"
+import { startSchedules } from "@/discord/schedule"
+import { snowflakeTime } from "@/discord/views"
 import { memoryStore, type Store } from "@/store"
 
 export interface Extension {
@@ -40,6 +43,11 @@ export interface ClientOptions {
   api?: string
   reconnectDelay?: number
   store?: Store
+  prefixCaseInsensitive?: boolean
+  timeout?: number
+  respondOnEdit?: number
+  restrictions?: { userIDs?: string[]; guildIDs?: string[] }
+  trackInvites?: boolean
   extensions?: Extension[]
   applicationCommands?: string
   onError?: (error: unknown) => void
@@ -52,6 +60,7 @@ export class DefeatClient {
   readonly cache = new Cache()
   readonly commands: CompiledCommand[] = []
   readonly listeners = new Set<DispatchListener>()
+  private readonly prefixes: (string | Program)[]
   user?: APIUser
   readyAt?: number
   readonly options: ClientOptions
@@ -68,6 +77,9 @@ export class DefeatClient {
     )
     this.rest = new Rest(options.token, options.api)
     this.store = options.store ?? memoryStore()
+    this.prefixes = (options.prefixes ?? []).map((p) =>
+      p.includes("$") ? compile(p, this.registry, { allowUnsafe: options.allowUnsafe }) : p,
+    )
     if (Array.isArray(options.commands)) this.addCommands(...options.commands)
   }
 
@@ -111,6 +123,7 @@ export class DefeatClient {
           if (event === "READY") {
             this.user = (data as GatewayReadyDispatchData).user
             this.readyAt = Date.now()
+            startSchedules(this)
             ready = true
             syncCommands(this).then(resolve, reject)
           }
@@ -177,7 +190,17 @@ export class DefeatClient {
     for (const [name, payload, before] of derived) this.runAll(name, { args: [], event: payload, old: before })
     if (event === "READY") this.runAll("shardReady", { args: [], event: { shardId: 0 } })
     const name = eventByDispatch.get(event)
+    if (this.options.trackInvites && event === "GUILD_CREATE") this.track((data as { id: string }).id)
     if (!name || suppress) return
+    if (name === "guildMemberAdd" && this.options.trackInvites) {
+      const member = data as { guild_id: string; user: { id: string } }
+      this.track(member.guild_id, member.user.id).finally(() => this.runAll(name, { args: [], event: data }))
+      return
+    }
+    if (name === "messageUpdate" && this.options.respondOnEdit && (data as APIMessage).author) {
+      const edited = data as APIMessage
+      if (Date.now() - snowflakeTime(edited.id) <= this.options.respondOnEdit) this.onMessage(edited, true)
+    }
     if (name === "messageCreate") {
       notify(event, data)
       this.onMessage(data as APIMessage)
@@ -191,14 +214,40 @@ export class DefeatClient {
     this.runAll(name, { args: [], event: data, message, old })
   }
 
-  private onMessage(message: APIMessage): void {
+  private track(guild: string, user?: string): Promise<void> {
+    return trackInvites({ data: { client: this } } as unknown as Ctx, guild, user).catch(() => {})
+  }
+
+  private resolvePrefixes(message: APIMessage) {
+    const all = this.prefixes.map((p) =>
+      typeof p === "string"
+        ? p
+        : then(
+            run(p, { data: { client: this, container: new Container(), message, event: message, args: [] } }),
+            (v) => v ?? "",
+          ),
+    )
+    return all.some((p) => p instanceof Promise) ? Promise.all(all) : (all as string[])
+  }
+
+  private onMessage(message: APIMessage, edited = false): void {
     if (message.author.id === this.user?.id) return
+    const { userIDs, guildIDs } = this.options.restrictions ?? {}
+    if (userIDs && !userIDs.includes(message.author.id)) return
+    const guild = (message as { guild_id?: string }).guild_id
+    if (guildIDs && !(guild && guildIDs.includes(guild))) return
+    then(this.resolvePrefixes(message), (prefixes) => this.route(message, prefixes.filter(Boolean), edited))
+  }
+
+  private route(message: APIMessage, prefixes: string[], edited: boolean): void {
     const fromBot = message.author.bot === true
-    const prefix = matchPrefix(message.content, this.options.prefixes ?? [])
+    const prefix = matchPrefix(message.content, prefixes, this.options.prefixCaseInsensitive)
     const { name, args } = prefix === undefined ? { name: "", args: [] } : splitCommand(message.content, prefix)
     for (const c of this.commands) {
       if (c.type !== "messageCreate") continue
       if (fromBot && !(c.command.allowBots ?? this.options.allowBots)) continue
+      if (c.command.guildOnly && !(message as { guild_id?: string }).guild_id) continue
+      if (edited && (c.names.length === 0 || c.command.respondOnEdit === false)) continue
       if (c.names.length === 0) {
         this.execute(c, { message, event: message, args: message.content.split(/\s+/).filter(Boolean) })
       } else if (prefix !== undefined && c.names.includes(name)) this.execute(c, { message, event: message, args })
@@ -220,8 +269,9 @@ export class DefeatClient {
       unknown
     >
     try {
-      const output = await run(c.program, { data: runData })
-      const channel = container.channel ?? data.message?.channel_id
+      const signal = this.options.timeout ? AbortSignal.timeout(this.options.timeout) : undefined
+      const output = await run(c.program, { data: runData, signal })
+      const channel = container.channel ?? data.message?.channel_id ?? data.channel
       if (output === null || !channel) return
       container.content = output
       const payload = container.payload(channel === data.message?.channel_id ? data.message.id : undefined)

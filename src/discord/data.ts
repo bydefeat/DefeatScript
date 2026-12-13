@@ -15,6 +15,7 @@ export interface DiscordData {
   command?: Command
   args: string[]
   extras?: unknown
+  channel?: string
 }
 
 export const discord = (ctx: Ctx): DiscordData => ctx.data as unknown as DiscordData

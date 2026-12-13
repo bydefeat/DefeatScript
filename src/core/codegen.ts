@@ -115,6 +115,12 @@ class Codegen {
 
   private arg(spec: Arg, parts: Part[] | undefined, call: Call, index: number): ArgFn {
     if (parts === undefined || (parts.length === 0 && spec.isOptional)) return () => undefined
+    if (spec.kind === "source") {
+      const first = parts[0]
+      const last = parts.at(-1)
+      const text = first && last ? this.source.slice(first.span.start, last.span.end) : ""
+      return () => text
+    }
     if (spec.kind === "lazy") {
       const code = this.parts(parts)
       return (ctx) => () => code(ctx)

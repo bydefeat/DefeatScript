@@ -1,7 +1,17 @@
 import type { APIChannel, APIMessage } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
+import { parseDuration } from "@/core/stdlib/time"
 import { auditReason, contextChannel, contextGuild, contextUser, currentMessage, discord } from "@/discord/data"
+import { cancelSchedule, schedule, scheduled } from "@/discord/schedule"
 import { CDN, memberView, plain, snowflakeTime, userView } from "@/discord/views"
+
+const optional = (f: () => string) => {
+  try {
+    return f()
+  } catch {
+    return undefined
+  }
+}
 
 const entity = (name: string, load: (ctx: Ctx, id: string | undefined) => unknown) =>
   defineFunction({
@@ -13,6 +23,34 @@ const entity = (name: string, load: (ctx: Ctx, id: string | undefined) => unknow
 export default defineModule({
   name: "extra",
   functions: [
+    defineFunction({
+      name: "$schedule",
+      args: [arg.string(), arg.string(), arg.source()],
+      run: async (ctx, id, duration, code) => {
+        await schedule(discord(ctx).client, id, {
+          code,
+          at: Date.now() + parseDuration(duration),
+          channel: optional(() => contextChannel(ctx, "$schedule")),
+          guild: optional(() => contextGuild(ctx, "$schedule")),
+          user: optional(() => contextUser(ctx, "$schedule")),
+        })
+      },
+    }),
+    defineFunction({
+      name: "$cancelSchedule",
+      args: [arg.string()],
+      run: async (ctx, id) => {
+        await cancelSchedule(discord(ctx).client, id)
+      },
+    }),
+    defineFunction({
+      name: "$scheduleTimeLeft",
+      args: [arg.string()],
+      run: async (ctx, id) => {
+        const entry = await scheduled(discord(ctx).client, id)
+        return entry ? Math.max(0, entry.at - Date.now()) : -1
+      },
+    }),
     defineFunction({ name: "$event", run: (ctx) => plain(discord(ctx).event ?? null) }),
     defineFunction({ name: "$messageData", run: (ctx) => plain(currentMessage(ctx, "$messageData")) }),
     defineFunction({ name: "$authorIsBot", run: (ctx) => currentMessage(ctx, "$authorIsBot").author.bot === true }),
