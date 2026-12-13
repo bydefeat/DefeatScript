@@ -56,7 +56,6 @@ export interface Diagnostic extends Position {
   command?: string
 }
 
-const strip = (message: string) => message.replace(/ \(at \d+:\d+\)$/, "")
 
 export async function checkFiles(targets: string[], options: CheckOptions = {}) {
   const reg = registry()
@@ -79,10 +78,10 @@ export async function checkFiles(targets: string[], options: CheckOptions = {}) 
       if (typeof c?.code !== "string") fail(0, "command has no code")
       if (c?.type && !(c.type in events)) fail(0, `unknown command type "${c.type}"`)
       try {
-        for (const e of check(parse(code), reg, code, options)) fail(e.span?.start ?? 0, strip(e.message))
+        for (const e of check(parse(code), reg, code, options)) fail(e.span?.start ?? 0, e.reason)
       } catch (e) {
         if (!(e instanceof DefeatError)) throw e
-        fail(e.span?.start ?? 0, strip(e.message))
+        fail(e.span?.start ?? 0, e.reason)
       }
     }
   }

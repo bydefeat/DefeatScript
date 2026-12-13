@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { arg, check, compile, DefeatError, defineFunction, parse, Registry, run } from "@/core"
+import { arg, check, compile, DefeatError, defineFunction, parse, Registry, run, stdlib } from "@/core"
 import { registry } from "@/test/fixtures"
 
 const errorsOf = (source: string, allowUnsafe = false) =>
@@ -84,4 +84,12 @@ describe("defineFunction and Registry", () => {
     const f = defineFunction({ name: "$a", run: () => null })
     expect(() => new Registry(f, { name: "mod", functions: [f] })).toThrow("Function $a is already defined")
   })
+})
+
+test("DefeatError keeps the reason apart from the location and the registry knows modules", () => {
+  const full = new Registry(...stdlib)
+  const errors = check(parse("ok\n$nope"), full, "ok\n$nope")
+  expect(errors[0]?.reason).toStartWith("Unknown function $nope")
+  expect(errors[0]?.message).toContain("(at 2:1)")
+  expect(full.moduleOf("$sum")).toBe("math")
 })

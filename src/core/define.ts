@@ -110,6 +110,7 @@ export const defineModule = (module: Module): Module => module
 
 export class Registry {
   private readonly fns = new Map<string, FunctionDef>()
+  private readonly modules = new Map<string, string>()
 
   constructor(...items: (FunctionDef | Module)[]) {
     this.add(...items)
@@ -120,6 +121,7 @@ export class Registry {
       for (const fn of "functions" in item ? item.functions : [item]) {
         if (this.fns.has(fn.name)) throw new DefeatError(`Function ${fn.name} is already defined`)
         this.fns.set(fn.name, fn)
+        if ("functions" in item) this.modules.set(fn.name, item.name)
       }
     }
     return this
@@ -131,5 +133,9 @@ export class Registry {
 
   names(): IterableIterator<string> {
     return this.fns.keys()
+  }
+
+  moduleOf(name: string): string | undefined {
+    return this.modules.get(name)
   }
 }
