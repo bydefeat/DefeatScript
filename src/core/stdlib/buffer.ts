@@ -1,7 +1,6 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
 import type { Ctx } from "@/core/runtime/run"
 import { encode } from "@/core/stdlib/crypto"
-import { DefeatError } from "@/core/syntax/ast"
 
 const buffers = new WeakMap<Ctx, Map<string, Uint8Array>>()
 
@@ -13,14 +12,18 @@ const store = (ctx: Ctx) => {
 
 const get = (ctx: Ctx, name: string) => store(ctx).get(name)
 
+const sized = (bytes: number) => {
+  if (!Number.isInteger(bytes) || bytes < 0 || bytes > 16_777_216)
+    throw new RangeError("bytes must be an integer from 0 to 16777216")
+  return new Uint8Array(bytes)
+}
+
 const alloc = (name: string) =>
   defineFunction({
     name,
     args: [arg.string(), arg.number()],
     run: (ctx, key, bytes) => {
-      if (!Number.isInteger(bytes) || bytes < 0 || bytes > 16_777_216)
-        throw new DefeatError(`${name}: bytes must be an integer from 0 to 16777216`)
-      store(ctx).set(key, new Uint8Array(bytes))
+      store(ctx).set(key, sized(bytes))
     },
   })
 
@@ -74,7 +77,7 @@ export default defineModule({
       run: (ctx, key, length) => {
         const b = get(ctx, key)
         if (!b) return
-        const next = new Uint8Array(length)
+        const next = sized(length)
         next.set(b.subarray(0, length))
         store(ctx).set(key, next)
       },

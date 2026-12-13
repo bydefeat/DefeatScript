@@ -26,7 +26,7 @@ const TARGETS: [number, string][] = [
   [130, "ApplicationCommand"],
   [140, "SoundboardSound"],
   [143, "AutoModeration"],
-  [146, "User"],
+  [147, "User"],
 ]
 const actionName = (n: number) => values("AuditLogEvent")[ACTIONS.indexOf(n)] ?? null
 

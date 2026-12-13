@@ -68,8 +68,11 @@ const editButton = (btn: Comp, id: string, label?: string, style?: string, emo?:
   delete btn.sku_id
   delete btn.custom_id
   if (s === 5) btn.url = id
-  else if (s === 6) btn.sku_id = id
-  else btn.custom_id = id
+  else if (s === 6) {
+    btn.sku_id = id
+    delete btn.label
+    delete btn.emoji
+  } else btn.custom_id = id
 }
 
 const menu = (
@@ -85,8 +88,8 @@ const menu = (
   if (type === 3) m.options = []
   if (required !== undefined) m.required = required
   if (placeholder) m.placeholder = placeholder
-  if (min) m.min_values = min
-  if (max) m.max_values = max
+  if (min !== undefined) m.min_values = min
+  if (max !== undefined) m.max_values = max
   return m
 }
 
@@ -122,8 +125,10 @@ const nested = (code: Lazy, after: () => void): MaybePromise<Result | undefined>
 
 const toRow = (ctx: Ctx, comp: Comp) => {
   const b = build(ctx)
-  if (b.label) b.label.component = comp
-  else b.row?.components?.push(comp)
+  if (b.label) {
+    if (!comp.disabled) delete comp.disabled
+    b.label.component = comp
+  } else b.row?.components?.push(comp)
 }
 
 const messageComps = async (ctx: Ctx, channel: string, id: string) => {
@@ -154,10 +159,14 @@ const mentionDefaults = async (ctx: Ctx, ids: string[]) => {
   return ids.filter(Boolean).map((id) => ({ id, type: roles.some((r) => r.id === id) ? "role" : "user" }))
 }
 
-const setDisabled = (list: Comp[], disabled: boolean, onlyButtons: boolean) => {
-  for (const row of list)
-    for (const c of row?.components ?? []) if (row?.type === 1 && (!onlyButtons || c.type === 2)) c.disabled = disabled
+const INTERACTIVE = [2, 3, 5, 6, 7, 8]
+
+const setDisabled = (list: (Comp | undefined)[], disabled: boolean, onlyButtons: boolean) => {
+  for (const c of walk(list.filter((x) => x !== undefined)))
+    if (onlyButtons ? c.type === 2 : INTERACTIVE.includes(c.type)) c.disabled = disabled
 }
+
+const findButton = (comps: Comp[], id: string) => [...walk(comps)].find((c) => c.type === 2 && c.custom_id === id)
 
 const removeById = (comps: Comp[], id: string): Comp | undefined => {
   for (const [i, row] of rows(comps).map((r) => [comps.indexOf(r), r] as const)) {
@@ -277,7 +286,8 @@ const selectFunctions = (kind: keyof typeof SELECTS, title: string, defaultType?
           args: [...editArgs, arg.string().optional().rest()],
           run: async (ctx, old, id, placeholder, disabled, min, max, ids) => {
             const m = findMenu(discord(ctx).container.components as Comp[], type, old)
-            if (m) applyMenu(m, id, [placeholder, disabled, min, max], await resolveDefaults(ctx, ids))
+            if (m)
+              applyMenu(m, id, [placeholder, disabled, min, max], ids.length ? await resolveDefaults(ctx, ids) : [])
           },
         })
   const editOf =
@@ -297,7 +307,8 @@ const selectFunctions = (kind: keyof typeof SELECTS, title: string, defaultType?
           run: (ctx, channel, message, old, id, placeholder, disabled, min, max, ids) =>
             editMessage(ctx, channel, message, async (comps) => {
               const m = findMenu(comps, type, old)
-              if (m) applyMenu(m, id, [placeholder, disabled, min, max], await resolveDefaults(ctx, ids))
+              if (m)
+                applyMenu(m, id, [placeholder, disabled, min, max], ids.length ? await resolveDefaults(ctx, ids) : [])
             }),
         })
   return [add, addTo, edit, editOf]
@@ -337,8 +348,7 @@ const toggles = (word: "disable" | "enable") => {
       args: [arg.number()],
       run: (ctx, index) => {
         const comps = discord(ctx).container.components as Comp[]
-        const row = build(ctx).row
-        setDisabled([...(row ? [row] : []), ...(index === undefined ? comps : [comps[index] as Comp])], off, true)
+        setDisabled(index === undefined ? comps : [comps[index]], off, true)
       },
     }),
     defineFunction({
@@ -346,14 +356,13 @@ const toggles = (word: "disable" | "enable") => {
       args: [...msgArgs, arg.number().optional()],
       run: (ctx, channel, message, index) =>
         editMessage(ctx, channel, message, (comps) =>
-          setDisabled(index === undefined ? comps : [comps[index] as Comp], off, true),
+          setDisabled(index === undefined ? comps : [comps[index]], off, true),
         ),
     }),
     defineFunction({
       name: `$${word}Components`,
       run: (ctx) => {
-        const row = build(ctx).row
-        setDisabled([...(row ? [row] : []), ...(discord(ctx).container.components as Comp[])], off, false)
+        setDisabled(discord(ctx).container.components as Comp[], off, false)
       },
     }),
     defineFunction({
@@ -484,8 +493,8 @@ export default defineModule({
       args: [arg.string(), arg.number().optional(), arg.number().optional(), arg.bool().optional()],
       run: (ctx, id, min, max, required) => {
         const c: Comp = { type: 22, custom_id: id, required: required ?? false, options: [] }
-        if (min) c.min_values = min
-        if (max) c.max_values = max
+        if (min !== undefined) c.min_values = min
+        if (max !== undefined) c.max_values = max
         labelled(ctx, c)
       },
     }),
@@ -503,8 +512,8 @@ export default defineModule({
       args: [arg.string(), arg.number().optional(), arg.number().optional(), arg.bool().optional()],
       run: (ctx, id, min, max, required) => {
         const c: Comp = { type: 19, custom_id: id, required: required ?? false }
-        if (min) c.min_values = min
-        if (max) c.max_values = max
+        if (min !== undefined) c.min_values = min
+        if (max !== undefined) c.max_values = max
         labelled(ctx, c)
       },
     }),
@@ -692,9 +701,7 @@ export default defineModule({
       name: "$editButton",
       args: editButtonArgs,
       run: (ctx, old, ...rest) => {
-        const btn = rows(discord(ctx).container.components as Comp[])
-          .flatMap((r) => r.components ?? [])
-          .find((c) => c.custom_id === old)
+        const btn = findButton(discord(ctx).container.components as Comp[], old)
         if (btn) editButton(btn, ...rest)
       },
     }),
@@ -703,9 +710,7 @@ export default defineModule({
       args: [...msgArgs, ...editButtonArgs],
       run: (ctx, channel, message, old, ...rest) =>
         editMessage(ctx, channel, message, (comps) => {
-          const btn = rows(comps)
-            .flatMap((r) => r.components ?? [])
-            .find((c) => c.custom_id === old)
+          const btn = findButton(comps, old)
           if (btn) editButton(btn, ...rest)
         }),
     }),

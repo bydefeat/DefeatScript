@@ -4,7 +4,10 @@ import type { DefeatClient } from "@/discord/client"
 import { Container } from "@/discord/container"
 import { contextChannel, discord } from "@/discord/data"
 import { enums } from "@/discord/enums"
-import { CDN, snowflakeTime } from "@/discord/views"
+import { pick, WebhookProps } from "@/discord/shared/guild"
+import { dataURI } from "@/discord/shared/message"
+
+export { ok } from "@/discord/shared/guild"
 
 export interface Overwrite {
   id: string
@@ -141,12 +144,6 @@ const ALL = bits(Object.keys(BITS))
 export const list = (items: readonly Value[], sep: string | undefined): Value =>
   sep === undefined ? items : items.join(sep)
 
-export const ok = (p: Promise<unknown>) =>
-  p.then(
-    () => true,
-    () => false,
-  )
-
 export const maybe = <T>(p: Promise<T>) => p.catch(() => undefined)
 
 export const isId = (id: string | undefined) => /^\d{16,20}$/.test(id ?? "")
@@ -243,36 +240,9 @@ export const resetContainer = (ctx: Ctx) => {
   Object.assign(container, new Container(), { channel: container.channel })
 }
 
-export const toDataURI = async (source: string | undefined): Promise<string | undefined> => {
-  if (!source) return undefined
-  if (source.startsWith("data:")) return source
-  let data: Uint8Array
-  if (/^https?:\/\//.test(source)) data = new Uint8Array(await (await fetch(source)).arrayBuffer())
-  else data = (await import("node:fs")).readFileSync(source)
-  const ext = source.split("?")[0]?.split(".").pop()?.toLowerCase() ?? "png"
-  const mime = { mp3: "audio/mpeg", ogg: "audio/ogg", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif" }[ext]
-  return `data:${mime ?? `image/${ext}`};base64,${Buffer.from(data).toString("base64")}`
-}
+export const toDataURI = async (ctx: Ctx, source: string | undefined) => (source ? dataURI(ctx, source) : undefined)
 
-export const webhookURL = (w: APIWebhook) => (w.token ? `https://discord.com/api/webhooks/${w.id}/${w.token}` : null)
-
-export const webhookProp = (w: APIWebhook, prop: string): Value => {
-  const props: Record<string, () => Value | undefined> = {
-    id: () => w.id,
-    name: () => w.name,
-    type: () => enumOf("WebhookType")[w.type - 1],
-    avatar: () => (w.avatar ? `${CDN}/avatars/${w.id}/${w.avatar}.png` : null),
-    ownerID: () => w.user?.id,
-    channelID: () => w.channel_id,
-    guildID: () => w.guild_id,
-    sourceChannelID: () => w.source_channel?.id,
-    sourceGuildID: () => w.source_guild?.id,
-    timestamp: () => snowflakeTime(w.id),
-    token: () => w.token,
-    url: () => webhookURL(w),
-  }
-  return props[prop]?.() ?? null
-}
+export const webhookProp = (w: APIWebhook, prop: string): Value => pick(WebhookProps, w, prop)
 
 export const tagProp = (t: Tag, prop: string): Value => {
   if (prop === "emoji") return emojiText(t.emoji_id, t.emoji_name) ?? null

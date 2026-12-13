@@ -7,6 +7,7 @@ export interface Text {
   kind: "text"
   value: string
   span: Span
+  escaped?: number[]
 }
 
 export interface Call {

@@ -1,18 +1,11 @@
-import { arg, type Ctx, DefeatError, defineFunction, defineModule, type Value } from "@/core"
-import { auditReason, contextGuild, discord } from "@/discord/data"
-import { emojiText, enumOf, ok, parseEmoji, toDataURI } from "@/discord/shared/channel"
-import { CDN, plain, snowflakeTime } from "@/discord/views"
+import type { APISoundboardSound } from "discord-api-types/v10"
+import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
+import { contextGuild, discord } from "@/discord/data"
+import { enumOf, ok, parseEmoji, toDataURI } from "@/discord/shared/channel"
+import { pick, request, SoundProps } from "@/discord/shared/guild"
+import { plain } from "@/discord/views"
 
-interface Sound {
-  sound_id: string
-  name: string
-  volume: number
-  emoji_id: string | null
-  emoji_name: string | null
-  guild_id?: string
-  available: boolean
-  user?: { id: string }
-}
+type Sound = APISoundboardSound
 
 const eventSound = (ctx: Ctx) => {
   const e = discord(ctx).event as Partial<Sound> | undefined
@@ -31,20 +24,7 @@ const fetchSound = async (ctx: Ctx, fn: string, guild: string | undefined, id: s
   )
 }
 
-const prop = (s: Sound, name: string): Value => {
-  const props: Record<string, () => Value | undefined> = {
-    name: () => s.name,
-    id: () => s.sound_id,
-    guildID: () => s.guild_id,
-    userID: () => s.user?.id,
-    emoji: () => emojiText(s.emoji_id, s.emoji_name),
-    volume: () => s.volume,
-    timestamp: () => snowflakeTime(s.sound_id),
-    available: () => s.available ?? false,
-    url: () => `${CDN}/soundboard-sounds/${s.sound_id}`,
-  }
-  return props[name]?.() ?? null
-}
+const prop = (s: Sound, name: string) => pick(SoundProps, s, name)
 
 const getter = (name: string, key: string) =>
   defineFunction({
@@ -73,14 +53,13 @@ export default defineModule({
         arg.string().optional(),
       ],
       run: async (ctx, guild, name, file, emoji, volume, reason) => {
-        const sound = await discord(ctx)
-          .client.rest.request<Sound>(
-            "POST",
-            `/guilds/${contextGuild(ctx, "$createSoundboardSound", guild)}/soundboard-sounds`,
-            { name, sound: await toDataURI(file), volume, ...emojiFields(emoji) },
-            auditReason(reason),
-          )
-          .catch(() => undefined)
+        const sound = await request<Sound>(
+          ctx,
+          "POST",
+          `/guilds/${contextGuild(ctx, "$createSoundboardSound", guild)}/soundboard-sounds`,
+          { name, sound: await toDataURI(ctx, file), volume, ...emojiFields(emoji) },
+          reason,
+        ).catch(() => undefined)
         return sound?.sound_id
       },
     }),
@@ -90,8 +69,7 @@ export default defineModule({
       run: async (ctx, guild, ids) => {
         const g = contextGuild(ctx, "$deleteSoundboardSounds", guild)
         let count = 0
-        for (const id of ids)
-          if (await ok(discord(ctx).client.rest.request("DELETE", `/guilds/${g}/soundboard-sounds/${id}`))) count++
+        for (const id of ids) if (await ok(request(ctx, "DELETE", `/guilds/${g}/soundboard-sounds/${id}`))) count++
         return count
       },
     }),
@@ -107,11 +85,12 @@ export default defineModule({
       ],
       run: (ctx, guild, id, name, emoji, volume, reason) =>
         ok(
-          discord(ctx).client.rest.request(
+          request(
+            ctx,
             "PATCH",
             `/guilds/${contextGuild(ctx, "$editSoundboardSound", guild)}/soundboard-sounds/${id}`,
             { name: name || undefined, volume, ...emojiFields(emoji) },
-            auditReason(reason),
+            reason,
           ),
         ),
     }),

@@ -27,11 +27,7 @@ export const PERMS = Object.keys(PermissionFlagsBits)
 const ALL = Object.values(PermissionFlagsBits).reduce((a, b) => a | b, 0n)
 const ADMIN = PermissionFlagsBits.Administrator
 
-export const ok = (p: Promise<unknown>) =>
-  p.then(
-    () => true,
-    () => false,
-  )
+export { emojiText, ok } from "@/discord/shared/message"
 export const hex = (n: number | null | undefined) => (n ? `#${n.toString(16).padStart(6, "0")}` : null)
 export const join = (list: readonly unknown[] | undefined, sep?: string) => list?.join(sep ?? ", ")
 
@@ -205,9 +201,6 @@ export const activityProps: Record<string, (a: GatewayActivity, sep?: string) =>
   smallText: (a) => a.assets?.small_text ?? null,
   smallImage: (a) => asset(a, a.assets?.small_image),
 }
-
-export const emojiString = (e: { id?: string | null; name?: string | null; animated?: boolean }) =>
-  e.id ? `<${e.animated ? "a" : ""}:${e.name}:${e.id}>` : (e.name ?? null)
 
 export const notFound = (fn: string, what: string, id: string | undefined) =>
   new DefeatError(`${fn}: ${what} "${id ?? ""}" not found`)

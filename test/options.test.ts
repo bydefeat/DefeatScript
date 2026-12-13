@@ -36,7 +36,8 @@ test("guildOnly and restrictions", async () => {
 test("respondOnEdit reruns prefix commands for recent edits", async () => {
   const { discord } = await start([{ name: "e", code: "edited" }], { respondOnEdit: 60_000 })
   const id = ((BigInt(Date.now()) - 1420070400000n) << 22n).toString()
-  discord.dispatch("MESSAGE_UPDATE", { id, channel_id: "200", guild_id: "400", content: "!e", author: { id: "300" } })
+  const edit = { channel_id: "200", guild_id: "400", content: "!e", author: { id: "300" } }
+  discord.dispatch("MESSAGE_UPDATE", { ...edit, id, edited_timestamp: new Date().toISOString() })
   await waitFor(() => posts(discord).length === 1)
   discord.dispatch("MESSAGE_UPDATE", {
     id: "100",

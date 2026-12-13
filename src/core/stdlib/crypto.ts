@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { arg, defineFunction, defineModule } from "@/core/define"
 import { DefeatError } from "@/core/syntax/ast"
 
@@ -50,46 +51,11 @@ export const decode = (text: string, encoding = "hex"): Uint8Array => {
 
 const utf8 = (text: string) => new TextEncoder().encode(text)
 
-const md5 = (input: Uint8Array): Uint8Array => {
-  const s = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21]
-  const k = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32) >>> 0)
-  const len = ((input.length + 8) >> 6) * 64 + 64
-  const data = new Uint8Array(len)
-  data.set(input)
-  data[input.length] = 0x80
-  const view = new DataView(data.buffer)
-  view.setUint32(len - 8, (input.length * 8) >>> 0, true)
-  view.setUint32(len - 4, Math.floor(input.length / 0x20000000), true)
-  const h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]
-  for (let off = 0; off < len; off += 64) {
-    let [a, b, c, d] = h as [number, number, number, number]
-    for (let i = 0; i < 64; i++) {
-      const round = i >> 4
-      const f = [(b & c) | (~b & d), (d & b) | (~d & c), b ^ c ^ d, c ^ (b | ~d)][round] as number
-      const g = [i, (5 * i + 1) % 16, (3 * i + 5) % 16, (7 * i) % 16][round] as number
-      const sum = (a + f + (k[i] as number) + view.getUint32(off + g * 4, true)) | 0
-      const shift = s[round * 4 + (i % 4)] as number
-      a = d
-      d = c
-      c = b
-      b = (b + ((sum << shift) | (sum >>> (32 - shift)))) | 0
-    }
-    h[0] = ((h[0] as number) + a) | 0
-    h[1] = ((h[1] as number) + b) | 0
-    h[2] = ((h[2] as number) + c) | 0
-    h[3] = ((h[3] as number) + d) | 0
-  }
-  const out = new DataView(new ArrayBuffer(16))
-  for (const [i, v] of h.entries()) out.setUint32(i * 4, v, true)
-  return new Uint8Array(out.buffer)
-}
-
 const digest = (name: string, algorithm: string) =>
   defineFunction({
     name,
     args: [arg.string(), arg.string().optional()],
-    run: async (_ctx, text, encoding) =>
-      encode(new Uint8Array(await crypto.subtle.digest(algorithm, utf8(text))), encoding || "hex"),
+    run: (_ctx, text, encoding) => encode(createHash(algorithm).update(text).digest(), encoding || "hex"),
   })
 
 const uri = (name: string, fn: (s: string) => string) =>
@@ -121,14 +87,10 @@ export default defineModule({
   name: "crypto",
   functions: [
     defineFunction({ name: "$randomUUID", run: () => crypto.randomUUID() }),
-    digest("$sha1", "SHA-1"),
-    digest("$sha256", "SHA-256"),
-    digest("$sha512", "SHA-512"),
-    defineFunction({
-      name: "$md5",
-      args: [arg.string(), arg.string().optional()],
-      run: (_ctx, text, encoding) => encode(md5(utf8(text)), encoding || "hex"),
-    }),
+    digest("$sha1", "sha1"),
+    digest("$sha256", "sha256"),
+    digest("$sha512", "sha512"),
+    digest("$md5", "md5"),
     defineFunction({
       name: "$base64Encode",
       args: [arg.string()],

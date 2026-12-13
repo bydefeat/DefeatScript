@@ -40,12 +40,18 @@ export function tokenize(parts: Part[]): Token[] {
     for (let i = 0; i < s.length; i++) {
       const c = s.charCodeAt(i)
       const at = base + i
+      if (part.escaped?.includes(i)) {
+        if (!text) start = at
+        text += s[i]
+        end = at + 1
+        continue
+      }
       if (c === 32 || c === 9 || c === 10 || c === 13) {
         close()
         continue
       }
       const two = s.slice(i, i + 2)
-      if (TWO_CHAR_OPS.has(two)) {
+      if (TWO_CHAR_OPS.has(two) && !part.escaped?.includes(i + 1)) {
         close()
         tokens.push({ kind: "op", op: two, span: { start: at, end: at + 2 } })
         i++

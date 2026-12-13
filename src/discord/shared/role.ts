@@ -1,4 +1,3 @@
-import { Buffer } from "node:buffer"
 import { type APIRole, PermissionFlagsBits } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction } from "@/core"
 import type { DefeatClient } from "@/discord/client"
@@ -21,6 +20,7 @@ import {
   PERMS,
   rank,
 } from "@/discord/shared/member"
+import { dataURI } from "@/discord/shared/message"
 import { parseColor, snowflakeTime } from "@/discord/views"
 
 export type Role = APIRole & {
@@ -59,13 +59,7 @@ export const color = (fn: string, text: string | undefined) => {
   return c
 }
 
-export const image = async (url: string | undefined) => {
-  if (!url || url.startsWith("data:")) return url
-  const res = await fetch(url)
-  if (!res.ok) throw new DefeatError(`Could not fetch image ${url}`)
-  const type = res.headers.get("content-type") ?? "image/png"
-  return `data:${type};base64,${Buffer.from(await res.arrayBuffer()).toString("base64")}`
-}
+export const image = async (ctx: Ctx, url: string | undefined) => (url ? dataURI(ctx, url) : url)
 
 export const roleIcon = (role: Role, size?: number, ext?: string) =>
   role.icon ? cdn(`role-icons/${role.id}`, role.icon, size, ext) : null

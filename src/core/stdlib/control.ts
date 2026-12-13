@@ -1,6 +1,5 @@
 import { arg, defineFunction, defineModule, type Lazy, type LazyExpr } from "@/core/define"
 import { type Ctx, type MaybePromise, type Result, repeat, Signal, then } from "@/core/runtime/run"
-import { Scope } from "@/core/runtime/scope"
 import { stringify, type Value } from "@/core/runtime/value"
 import { DefeatError } from "@/core/syntax/ast"
 
@@ -18,7 +17,7 @@ const restoring = (body: () => MaybePromise<Result>, restore: () => void): Maybe
 
 const iterate = (
   ctx: Ctx,
-  next: (i: number) => MaybePromise<boolean>,
+  next: (i: number) => MaybePromise<boolean | Signal>,
   body: () => MaybePromise<Result>,
   setup: (i: number) => void,
 ): MaybePromise<Result> => {
@@ -28,7 +27,9 @@ const iterate = (
   return then(
     repeat((i) =>
       then(next(i), (more) => {
-        if (!more) return false
+        if (more instanceof Signal) signal = more
+        if (more !== true) return false
+        ctx.step()
         ctx.scope = outer.child()
         setup(i)
         return then(body(), (r) => {
@@ -263,13 +264,7 @@ export default defineModule({
     defineFunction({
       name: "$while",
       args: [arg.lazyExpr(), arg.lazy()],
-      run: (ctx, condition, body) =>
-        iterate(
-          ctx,
-          () => then(condition(), (c) => c === true),
-          body,
-          () => {},
-        ),
+      run: (ctx, condition, body) => iterate(ctx, condition, body, () => {}),
     }),
     defineFunction({ name: "$break", run: () => new Signal("break") }),
     defineFunction({ name: "$continue", run: () => new Signal("continue") }),

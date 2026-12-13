@@ -1,6 +1,6 @@
 import type { APIMessage } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, Signal, type Value } from "@/core"
-import { auditReason, contextChannel, contextGuild, discord } from "@/discord/data"
+import { contextChannel, contextGuild, discord } from "@/discord/data"
 import {
   ARCHIVE,
   bit,
@@ -16,16 +16,15 @@ import {
   resetContainer,
   type Tag,
 } from "@/discord/shared/channel"
+import { request } from "@/discord/shared/guild"
 import { plain, snowflakeTime } from "@/discord/views"
 
 const perms = enumOf("PermissionFlagsBits")
 const archive = enumOf("ThreadAutoArchiveDuration")
 const pending = new WeakMap<Ctx, { id: string; allow: bigint; deny: bigint }[]>()
 
-const rest = (ctx: Ctx) => discord(ctx).client.rest
-
 const edit = (ctx: Ctx, fn: string, id: string | undefined, body: unknown, reason?: string) =>
-  ok(rest(ctx).request("PATCH", `/channels/${contextChannel(ctx, fn, id)}`, body, auditReason(reason)))
+  ok(request(ctx, "PATCH", `/channels/${contextChannel(ctx, fn, id)}`, body, reason))
 
 const roleIds = async (ctx: Ctx, guild: string) => (await discord(ctx).client.fetchGuild(guild)).roles.map((r) => r.id)
 
@@ -48,21 +47,13 @@ const applyChanges = (allow: bigint, deny: bigint, changes: [string, boolean | n
   return { allow, deny }
 }
 
-const setOverwrite = async (
-  ctx: Ctx,
-  fn: string,
-  id: string,
-  target: string,
-  changes: [string, boolean | null][],
-  merge: boolean,
-) => {
+const setOverwrite = async (ctx: Ctx, fn: string, id: string, target: string, changes: [string, boolean | null][]) => {
   const c = await channelOf(ctx, fn, id)
   const old = c.permission_overwrites?.find((o) => o.id === target)
-  const base = merge && old ? [BigInt(old.allow), BigInt(old.deny)] : [0n, 0n]
-  const { allow, deny } = applyChanges(base[0] as bigint, base[1] as bigint, changes)
+  const { allow, deny } = applyChanges(BigInt(old?.allow ?? 0), BigInt(old?.deny ?? 0), changes)
   const type = old?.type ?? ((await roleIds(ctx, c.guild_id ?? "")).includes(target) ? 0 : 1)
   return ok(
-    rest(ctx).request("PUT", `/channels/${c.id}/permissions/${target}`, {
+    request(ctx, "PUT", `/channels/${c.id}/permissions/${target}`, {
       allow: String(allow),
       deny: String(deny),
       type,
@@ -81,7 +72,6 @@ const permEdit = (name: string, value: boolean | null) =>
         id,
         target,
         names.map((n) => [n, value]),
-        false,
       ),
   })
 
@@ -113,33 +103,28 @@ const voiceState = (name: string, body: unknown) =>
     name,
     args: [arg.string(), arg.string(), arg.string().optional()],
     run: (ctx, guild, user, reason) =>
-      ok(
-        rest(ctx).request(
-          "PATCH",
-          `/guilds/${contextGuild(ctx, name, guild)}/members/${user}`,
-          body,
-          auditReason(reason),
-        ),
-      ),
+      ok(request(ctx, "PATCH", `/guilds/${contextGuild(ctx, name, guild)}/members/${user}`, body, reason)),
   })
 
 const purge = async (ctx: Ctx, fn: string, id: string, amount: number, keep: (m: APIMessage) => boolean) => {
   const cid = contextChannel(ctx, fn, id)
   let count = 0
+  let before = ""
   for (let left = amount; left > 0; left -= 100) {
     const msgs = await maybe(
-      rest(ctx).request<APIMessage[]>("GET", `/channels/${cid}/messages?limit=${Math.min(left, 100)}`),
+      request<APIMessage[]>(ctx, "GET", `/channels/${cid}/messages?limit=${Math.min(left, 100)}${before}`),
     )
-    if (!msgs) break
+    if (!msgs?.length) break
     const ids = msgs.filter((m) => keep(m) && Date.now() - snowflakeTime(m.id) < 1_209_600_000).map((m) => m.id)
     const done =
       ids.length > 1
-        ? await ok(rest(ctx).request("POST", `/channels/${cid}/messages/bulk-delete`, { messages: ids }))
+        ? await ok(request(ctx, "POST", `/channels/${cid}/messages/bulk-delete`, { messages: ids }))
         : ids.length === 1
-          ? await ok(rest(ctx).request("DELETE", `/channels/${cid}/messages/${ids[0]}`))
+          ? await ok(request(ctx, "DELETE", `/channels/${cid}/messages/${ids[0]}`))
           : true
     if (!done) break
     count += ids.length
+    before = `&before=${msgs.at(-1)?.id}`
   }
   return count
 }
@@ -155,7 +140,7 @@ const stageChannel = (ctx: Ctx, id: string) => {
 }
 
 const setTags = (ctx: Ctx, c: Ch, tags: Partial<Tag>[]) =>
-  rest(ctx).request<Ch>("PATCH", `/channels/${c.id}`, { available_tags: tags })
+  request<Ch>(ctx, "PATCH", `/channels/${c.id}`, { available_tags: tags })
 
 const cache = (ctx: Ctx, channels: Ch[]) => {
   for (const c of channels) discord(ctx).client.cache.channels.set(c.id, c as never)
@@ -168,7 +153,7 @@ export default [
   defineFunction({
     name: "$modifyChannelPerms",
     args: [arg.string(), arg.string(), arg.string().rest()],
-    run: (ctx, id, target, raw) => setOverwrite(ctx, "$modifyChannelPerms", id, target, raw.map(parseOverwrite), true),
+    run: (ctx, id, target, raw) => setOverwrite(ctx, "$modifyChannelPerms", id, target, raw.map(parseOverwrite)),
   }),
   defineFunction({
     name: "$addPermissionOverwrite",
@@ -185,7 +170,7 @@ export default [
     run: (ctx, id, target) => {
       const cid = contextChannel(ctx, "$clearChannelPerms", id)
       return target
-        ? ok(rest(ctx).request("DELETE", `/channels/${cid}/permissions/${target}`))
+        ? ok(request(ctx, "DELETE", `/channels/${cid}/permissions/${target}`))
         : edit(ctx, "$clearChannelPerms", cid, { permission_overwrites: [] })
     },
   }),
@@ -197,7 +182,7 @@ export default [
         permission_overwrites: (await channelOf(ctx, "$cloneChannelPerms", from)).permission_overwrites ?? [],
       }),
   }),
-  postTags("$addPostTags", (old, tags) => [...old, ...tags]),
+  postTags("$addPostTags", (old, tags) => [...new Set([...old, ...tags])]),
   postTags("$modifyPostTags", (old, tags) => [
     ...new Set([...old.filter((t) => !tags.includes(t)), ...tags.filter((t) => !old.includes(t))]),
   ]),
@@ -210,18 +195,13 @@ export default [
     name: "$addThreadMember",
     args: [arg.string(), arg.string(), arg.string()],
     run: (ctx, _guild, id, user) =>
-      ok(rest(ctx).request("PUT", `/channels/${contextChannel(ctx, "$addThreadMember", id)}/thread-members/${user}`)),
+      ok(request(ctx, "PUT", `/channels/${contextChannel(ctx, "$addThreadMember", id)}/thread-members/${user}`)),
   }),
   defineFunction({
     name: "$removeThreadMember",
     args: [arg.string(), arg.string(), arg.string()],
     run: (ctx, _guild, id, user) =>
-      ok(
-        rest(ctx).request(
-          "DELETE",
-          `/channels/${contextChannel(ctx, "$removeThreadMember", id)}/thread-members/${user}`,
-        ),
-      ),
+      ok(request(ctx, "DELETE", `/channels/${contextChannel(ctx, "$removeThreadMember", id)}/thread-members/${user}`)),
   }),
   threadToggle("$archiveThread", { archived: true }),
   threadToggle("$unarchiveThread", { archived: false }),
@@ -271,7 +251,7 @@ export default [
       ] as const
       const body = Object.fromEntries(keys.filter((k) => c[k] !== undefined).map((k) => [k, c[k]]))
       const made = await maybe(
-        rest(ctx).request<Ch>("POST", `/guilds/${c.guild_id}/channels`, { ...body, name: name || c.name }),
+        request<Ch>(ctx, "POST", `/guilds/${c.guild_id}/channels`, { ...body, name: name || c.name }),
       )
       return made?.id
     },
@@ -296,7 +276,7 @@ export default [
       }))
       pending.delete(ctx)
       const made = await maybe(
-        rest(ctx).request<Ch>("POST", `/guilds/${g}/channels`, {
+        request<Ch>(ctx, "POST", `/guilds/${g}/channels`, {
           name,
           type: CHANNEL_TYPES[type],
           topic: topic || undefined,
@@ -317,7 +297,8 @@ export default [
       const files = container.files
       resetContainer(ctx)
       const made = await maybe(
-        rest(ctx).request<Ch>(
+        request<Ch>(
+          ctx,
           "POST",
           `/channels/${contextChannel(ctx, "$createForumPost", id)}/threads`,
           { name: title, applied_tags: tags, message },
@@ -382,11 +363,12 @@ export default [
     args: [arg.string(), arg.number().optional(), arg.number().optional(), arg.string().optional()],
     run: async (ctx, id, maxUses, maxAge, reason) => {
       const invite = await maybe(
-        rest(ctx).request<{ code: string }>(
+        request<{ code: string }>(
+          ctx,
           "POST",
           `/channels/${contextChannel(ctx, "$createInvite", id)}/invites`,
           { max_uses: maxUses || undefined, max_age: maxAge, unique: true },
-          auditReason(reason),
+          reason,
         ),
       )
       return invite?.code
@@ -403,7 +385,7 @@ export default [
     ],
     run: async (ctx, id, topic, level, notify, event) => {
       const made = await maybe(
-        rest(ctx).request<{ id: string }>("POST", "/stage-instances", {
+        request<{ id: string }>(ctx, "POST", "/stage-instances", {
           channel_id: contextChannel(ctx, "$createStageInstance", id),
           topic,
           privacy_level: level ? enumOf("StageInstancePrivacyLevel").indexOf(level) + 1 : undefined,
@@ -419,7 +401,7 @@ export default [
     args: [arg.string(), arg.string().optional(), arg.enum(enumOf("StageInstancePrivacyLevel")).optional()],
     run: (ctx, id, topic, level) =>
       ok(
-        rest(ctx).request("PATCH", `/stage-instances/${stageChannel(ctx, id)}`, {
+        request(ctx, "PATCH", `/stage-instances/${stageChannel(ctx, id)}`, {
           topic: topic || undefined,
           privacy_level: level ? enumOf("StageInstancePrivacyLevel").indexOf(level) + 1 : undefined,
         }),
@@ -428,20 +410,20 @@ export default [
   defineFunction({
     name: "$deleteStageInstance",
     args: [arg.string()],
-    run: (ctx, id) => ok(rest(ctx).request("DELETE", `/stage-instances/${stageChannel(ctx, id)}`)),
+    run: (ctx, id) => ok(request(ctx, "DELETE", `/stage-instances/${stageChannel(ctx, id)}`)),
   }),
   defineFunction({
     name: "$getStageInstance",
     args: [arg.string(), arg.enum(enumOf("StageProperty")).optional()],
     run: async (ctx, id, prop) => {
-      const s = await rest(ctx).request<{
+      const s = await request<{
         id: string
         channel_id: string
         guild_id: string
         topic: string
         privacy_level: number
         guild_scheduled_event_id: string | null
-      }>("GET", `/stage-instances/${stageChannel(ctx, id)}`)
+      }>(ctx, "GET", `/stage-instances/${stageChannel(ctx, id)}`)
       if (!prop) return plain(s)
       const props: Record<string, Value> = {
         id: s.id,
@@ -468,13 +450,8 @@ export default [
       const cid = contextChannel(ctx, "$createThread", id)
       const made = await maybe(
         message
-          ? rest(ctx).request<Ch>("POST", `/channels/${cid}/messages/${message}/threads`, { name }, auditReason(reason))
-          : rest(ctx).request<Ch>(
-              "POST",
-              `/channels/${cid}/threads`,
-              { name, type: priv ? 12 : 11 },
-              auditReason(reason),
-            ),
+          ? request<Ch>(ctx, "POST", `/channels/${cid}/messages/${message}/threads`, { name }, reason)
+          : request<Ch>(ctx, "POST", `/channels/${cid}/threads`, { name, type: priv ? 12 : 11 }, reason),
       )
       return made?.id
     },
@@ -483,21 +460,14 @@ export default [
     name: "$deleteThread",
     args: [arg.string(), arg.string().optional()],
     run: (ctx, id, reason) =>
-      ok(
-        rest(ctx).request(
-          "DELETE",
-          `/channels/${contextChannel(ctx, "$deleteThread", id)}`,
-          undefined,
-          auditReason(reason),
-        ),
-      ),
+      ok(request(ctx, "DELETE", `/channels/${contextChannel(ctx, "$deleteThread", id)}`, undefined, reason)),
   }),
   defineFunction({
     name: "$deleteChannels",
     args: [arg.string().rest()],
     run: async (ctx, ids) => {
       let count = 0
-      for (const id of ids) if (await ok(rest(ctx).request("DELETE", `/channels/${id}`))) count++
+      for (const id of ids) if (await ok(request(ctx, "DELETE", `/channels/${id}`))) count++
       return count
     },
   }),
@@ -508,8 +478,8 @@ export default [
     run: async (ctx, guild, id) => {
       const g = contextGuild(ctx, "$fetchChannels", guild)
       const channels = id
-        ? [await rest(ctx).request<Ch>("GET", `/channels/${id}`)]
-        : await rest(ctx).request<Ch[]>("GET", `/guilds/${g}/channels`)
+        ? [await request<Ch>(ctx, "GET", `/channels/${id}`)]
+        : await request<Ch[]>(ctx, "GET", `/guilds/${g}/channels`)
       cache(
         ctx,
         channels.map((c) => ({ ...c, guild_id: g })),
@@ -523,17 +493,17 @@ export default [
     run: async (ctx, id, archived, priv) => {
       const c = await channelOf(ctx, "$fetchThreads", id)
       if (!archived) {
-        const active = await maybe(rest(ctx).request<{ threads: Ch[] }>("GET", `/guilds/${c.guild_id}/threads/active`))
+        const active = await maybe(request<{ threads: Ch[] }>(ctx, "GET", `/guilds/${c.guild_id}/threads/active`))
         cache(ctx, active?.threads ?? [])
         return
       }
       let before = ""
       for (;;) {
         const page = await maybe(
-          rest(ctx).request<{
+          request<{
             threads: (Ch & { thread_metadata: { archive_timestamp: string } })[]
             has_more: boolean
-          }>("GET", `/channels/${c.id}/threads/archived/${priv ? "private" : "public"}?limit=100${before}`),
+          }>(ctx, "GET", `/channels/${c.id}/threads/archived/${priv ? "private" : "public"}?limit=100${before}`),
         )
         if (!page) return
         cache(ctx, page.threads)
@@ -548,11 +518,12 @@ export default [
     args: [arg.string(), arg.string(), arg.string().optional()],
     run: async (ctx, news, target, reason) => {
       const res = await maybe(
-        rest(ctx).request<{ webhook_id: string }>(
+        request<{ webhook_id: string }>(
+          ctx,
           "POST",
           `/channels/${news}/followers`,
           { webhook_channel_id: target },
-          auditReason(reason),
+          reason,
         ),
       )
       return res?.webhook_id
@@ -568,7 +539,8 @@ export default [
       const files = container.files
       resetContainer(ctx)
       if (!payload) return undefined
-      const sent = await rest(ctx).request<APIMessage>(
+      const sent = await request<APIMessage>(
+        ctx,
         "POST",
         `/channels/${contextChannel(ctx, "$sendMessage", id)}/messages`,
         payload,
@@ -701,7 +673,7 @@ export default [
     brackets: false,
     args: [arg.string()],
     run: async (ctx, id) => {
-      await maybe(rest(ctx).request("POST", `/channels/${contextChannel(ctx, "$startTyping", id)}/typing`))
+      await maybe(request(ctx, "POST", `/channels/${contextChannel(ctx, "$startTyping", id)}/typing`))
     },
   }),
   defineFunction({
@@ -711,7 +683,7 @@ export default [
       const cid = contextChannel(ctx, "$transcript", id)
       const messages: APIMessage[] = []
       for (let before = ""; ; ) {
-        const page = await rest(ctx).request<APIMessage[]>("GET", `/channels/${cid}/messages?limit=100${before}`)
+        const page = await request<APIMessage[]>(ctx, "GET", `/channels/${cid}/messages?limit=100${before}`)
         messages.push(...page)
         const last = page.at(-1)
         if (page.length < 100 || !last) break

@@ -43,7 +43,7 @@ export class Ctx {
     this.data = data
   }
 
-  step(span: Span): void {
+  step(span?: Span): void {
     if (++this.steps > this.limits.maxSteps) {
       throw new DefeatError(`Step limit of ${this.limits.maxSteps} exceeded`, span)
     }

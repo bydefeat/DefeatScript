@@ -2,7 +2,7 @@ import { type APIChannel, type APIEmoji, ChannelFlags, ChannelType } from "disco
 import { arg, type Ctx, defineFunction, defineModule, type Value } from "@/core"
 import { contextChannel, contextGuild, contextUser, discord } from "@/discord/data"
 import {
-  emojiString,
+  emojiText,
   flagNames,
   type Guild,
   ID,
@@ -45,7 +45,7 @@ const appEmojis = async (ctx: Ctx) => {
 }
 
 const findEmoji = (emojis: APIEmoji[], query: string, name = query.toLowerCase()) =>
-  emojis.find((e) => e.id === query || e.name?.toLowerCase() === name || emojiString(e) === query)?.id ?? null
+  emojis.find((e) => e.id === query || e.name?.toLowerCase() === name || emojiText(e) === query)?.id ?? null
 
 const channelProps: Record<string, (c: Channel, guild: Guild | undefined, sep?: string) => Value | undefined> = {
   id: (c) => c.id,

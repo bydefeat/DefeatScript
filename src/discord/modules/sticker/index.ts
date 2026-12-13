@@ -66,15 +66,18 @@ export default defineModule({
       name: "$addSticker",
       args: [arg.string(), arg.string(), arg.string(), arg.string(), arg.string().optional()],
       run: async (ctx, guild, src, name, tags, description) => {
-        const file = await loadFile(src)
+        const file = await loadFile(ctx, src)
+        const form = new FormData()
+        form.append("name", name)
+        form.append("tags", tags)
+        form.append("description", description ?? "")
+        form.append(
+          "file",
+          new Blob([file.data as BlobPart], { type: file.type }),
+          `sticker.${file.type.split(/[/;]/)[1]}`,
+        )
         const s = await discord(ctx)
-          .client.rest.request<APISticker>(
-            "POST",
-            `/guilds/${guild}/stickers`,
-            { name, tags, description: description ?? "" },
-            undefined,
-            [{ name: `sticker.${file.type.split("/")[1] ?? "png"}`, data: file.data }],
-          )
+          .client.rest.request<APISticker>("POST", `/guilds/${guild}/stickers`, form)
           .catch(() => undefined)
         return s?.id
       },

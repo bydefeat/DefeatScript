@@ -7,10 +7,13 @@ import type {
   APIGuildMember,
   APIGuildScheduledEvent,
   APIInvite,
+  APISoundboardSound,
   APIStageInstance,
+  APIWebhook,
   GatewayPresenceUpdate,
 } from "discord-api-types/v10"
 import type { Ctx, Value } from "@/core"
+import type { FileUpload } from "@/discord/container"
 import { auditReason, contextGuild, discord } from "@/discord/data"
 import { enums } from "@/discord/enums"
 import { CDN, plain, snowflakeTime } from "@/discord/views"
@@ -40,13 +43,14 @@ export const indexOf = (name: string, value: string | undefined, offset = 0) =>
 export const guildOf = (ctx: Ctx, fn: string, id?: string): Promise<Guild> =>
   discord(ctx).client.fetchGuild(contextGuild(ctx, fn, id)) as Promise<Guild>
 
-export const request = <T = unknown>(ctx: Ctx, method: string, path: string, body?: unknown, reason?: string) =>
-  discord(ctx).client.rest.request<T>(
-    method,
-    path,
-    body,
-    auditReason(reason || (ctx.data.auditReason as string | undefined)),
-  )
+export const request = <T = unknown>(
+  ctx: Ctx,
+  method: string,
+  path: string,
+  body?: unknown,
+  reason?: string,
+  files?: FileUpload[],
+) => discord(ctx).client.rest.request<T>(method, path, body, auditReason(reason, ctx), files)
 
 export const ok = (p: Promise<unknown>) =>
   p.then(
@@ -129,6 +133,33 @@ export const ScheduledEventProps: Props<APIGuildScheduledEvent> = {
   entityType: (e) => nameAt("GuildScheduledEventEntityType", e.entity_type, 1),
   privacyLevel: (e) => (e.privacy_level === 2 ? "GuildOnly" : e.privacy_level),
   status: (e) => ["Scheduled", "Active", "Completed", "Canceled"][e.status - 1],
+}
+
+export const WebhookProps: Props<APIWebhook> = {
+  id: (w) => w.id,
+  name: (w) => w.name,
+  type: (w) => nameAt("WebhookType", w.type, 1),
+  avatar: (w) => cdn(`avatars/${w.id}`, w.avatar),
+  ownerID: (w) => w.user?.id,
+  channelID: (w) => w.channel_id,
+  guildID: (w) => w.guild_id,
+  sourceChannelID: (w) => w.source_channel?.id,
+  sourceGuildID: (w) => w.source_guild?.id,
+  timestamp: (w) => snowflakeTime(w.id),
+  token: (w) => w.token,
+  url: (w) => (w.token ? `https://discord.com/api/webhooks/${w.id}/${w.token}` : null),
+}
+
+export const SoundProps: Props<APISoundboardSound> = {
+  name: (s) => s.name,
+  id: (s) => s.sound_id,
+  guildID: (s) => s.guild_id,
+  userID: (s) => s.user?.id,
+  emoji: (s) => (s.emoji_id ? `<:${s.emoji_name ?? "_"}:${s.emoji_id}>` : s.emoji_name),
+  volume: (s) => s.volume,
+  timestamp: (s) => snowflakeTime(s.sound_id),
+  available: (s) => s.available ?? false,
+  url: (s) => `${CDN}/soundboard-sounds/${s.sound_id}`,
 }
 
 const TRIGGERS = [1, 3, 4, 5, 6]

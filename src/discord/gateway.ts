@@ -40,6 +40,7 @@ export class Gateway {
   }
 
   connect(resume = false): void {
+    if (this.destroyed) return
     const base = resume && this.resumeUrl ? this.resumeUrl : this.options.url
     const url = new URL(base)
     url.searchParams.set("v", "10")
@@ -95,7 +96,7 @@ export class Gateway {
         else {
           this.sessionId = undefined
           this.seq = null
-          setTimeout(() => this.reconnect(false), 1000 + Math.random() * 4000)
+          this.reconnect(false, 1000 + Math.random() * 4000)
         }
         return
       case 0:
@@ -133,13 +134,14 @@ export class Gateway {
     this.send(1, this.seq)
   }
 
-  private reconnect(resume: boolean): void {
+  private reconnect(resume: boolean, delay = 0): void {
     this.options.onLifecycle?.("shardReconnecting", { shardId: this.shardId })
     this.stopHeartbeat()
     const old = this.ws
     this.ws = undefined
     old?.close(4000)
-    if (!this.destroyed) this.connect(resume)
+    if (delay) setTimeout(() => this.connect(resume), delay)
+    else this.connect(resume)
   }
 
   private onClose(code: number): void {
@@ -155,8 +157,6 @@ export class Gateway {
       this.sessionId = undefined
       this.seq = null
     }
-    setTimeout(() => {
-      if (!this.destroyed) this.connect(!fresh)
-    }, this.options.reconnectDelay ?? 1000)
+    setTimeout(() => this.connect(!fresh), this.options.reconnectDelay ?? 1000)
   }
 }

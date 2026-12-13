@@ -99,11 +99,20 @@ export class Cache {
         return
       case "CHANNEL_CREATE":
       case "CHANNEL_UPDATE":
+      case "CHANNEL_DELETE": {
+        const guild = this.guilds.get(d.guild_id as string)
+        if (guild?.channels) {
+          const others = guild.channels.filter((c) => c.id !== d.id)
+          guild.channels = event === "CHANNEL_DELETE" ? others : [...others, d as unknown as APIChannel]
+        }
+        if (event === "CHANNEL_DELETE") this.channels.delete(d.id)
+        else this.channels.set(d.id, d as unknown as APIChannel)
+        return
+      }
       case "THREAD_CREATE":
       case "THREAD_UPDATE":
         this.channels.set(d.id, d as unknown as APIChannel)
         return
-      case "CHANNEL_DELETE":
       case "THREAD_DELETE":
         this.channels.delete(d.id)
         return

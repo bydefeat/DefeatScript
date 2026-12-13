@@ -45,7 +45,7 @@ export default defineModule({
       run: (_ctx, text, styles) => {
         console.log(
           styles.reduce((t, s) => {
-            const code = STYLES[s]
+            const code = Object.hasOwn(STYLES, s) ? STYLES[s] : undefined
             return code ? `\x1b[${code[0]}m${t}\x1b[${code[1]}m` : t
           }, text),
         )

@@ -46,7 +46,7 @@ export const flagNames = (map: Record<string, number>, bits = 0) =>
 export const emojiText = (e: { id?: string | null; name?: string | null; animated?: boolean } | null | undefined) =>
   e ? (e.id ? `<${e.animated ? "a" : ""}:${e.name}:${e.id}>` : (e.name ?? "")) : null
 
-export const reactionKey = (emoji: string) => encodeURIComponent(emoji.replace(/^<a?:/, "").replace(/>$/, ""))
+export const reactionKey = (emoji: string) => encodeURIComponent(emoji.replace(/^<?(?:a?:)?(\w+:\d{16,23})>?$/, "$1"))
 
 export const sameEmoji = (e: { id?: string | null; name?: string | null }, text: string) => {
   const id = text.match(/(\d{16,23})>?$/)?.[1]
@@ -58,19 +58,24 @@ const MIME: Record<string, string> = {
   ".gif": "image/gif",
   ".webp": "image/webp",
   ".json": "application/json",
+  ".jpg": "image/jpeg",
+  ".mp3": "audio/mpeg",
+  ".ogg": "audio/ogg",
 }
 
-export const loadFile = async (src: string): Promise<{ data: Uint8Array; type: string }> => {
+export const loadFile = async (ctx: Ctx, src: string): Promise<{ data: Uint8Array; type: string }> => {
   if (/^https?:\/\//.test(src)) {
     const res = await fetch(src)
     if (!res.ok) throw new DefeatError(`Could not download ${src} (${res.status})`)
     return { data: new Uint8Array(await res.arrayBuffer()), type: res.headers.get("content-type") ?? "image/png" }
   }
+  if (!discord(ctx).client.options.allowUnsafe)
+    throw new DefeatError(`Reading local files needs allowUnsafe, use an http(s) URL instead of ${src}`)
   return { data: new Uint8Array(await readFile(src)), type: MIME[extname(src).toLowerCase()] ?? "image/jpeg" }
 }
 
-export const dataURI = async (src: string) => {
+export const dataURI = async (ctx: Ctx, src: string) => {
   if (src.startsWith("data:")) return src
-  const { data, type } = await loadFile(src)
+  const { data, type } = await loadFile(ctx, src)
   return `data:${type};base64,${Buffer.from(data).toString("base64")}`
 }

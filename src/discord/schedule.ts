@@ -29,7 +29,9 @@ const arm = (client: DefeatClient, id: string, entry: Scheduled) => {
       () => {
         if (wait > MAX_DELAY) return arm(client, id, entry)
         map.delete(id)
-        Promise.resolve(client.store.delete(key(id))).then(() => fire(client, id, entry))
+        Promise.resolve(client.store.delete(key(id)))
+          .then(() => fire(client, id, entry))
+          .catch((e) => client.report(e))
       },
       Math.max(0, Math.min(wait, MAX_DELAY)),
     ),
@@ -64,6 +66,11 @@ export const cancelSchedule = async (client: DefeatClient, id: string) => {
 
 export const scheduled = async (client: DefeatClient, id: string) =>
   (await client.store.get(key(id))) as Scheduled | undefined
+
+export const stopSchedules = (client: DefeatClient) => {
+  for (const timer of timersOf(client).values()) clearTimeout(timer)
+  timers.delete(client)
+}
 
 export const startSchedules = async (client: DefeatClient) => {
   for (const [k, v] of await client.store.list("schedule:")) arm(client, k.slice(9), v as unknown as Scheduled)

@@ -28,6 +28,12 @@ export const parseDuration = (text: string): number => {
   return total
 }
 
+const delay = (text: string): number => {
+  const ms = parseDuration(text)
+  if (ms > 2_147_483_647) throw new DefeatError(`Duration "${text}" is longer than about 24.8 days`)
+  return ms
+}
+
 export const formatDuration = (ms: number): string => {
   const parts: string[] = []
   let rest = Math.max(0, Math.floor(ms))
@@ -139,7 +145,7 @@ const schedule = (kind: "timeout" | "interval") =>
     name: kind === "timeout" ? "$setTimeout" : "$setInterval",
     args: [arg.lazy(), arg.string().optional(), arg.string().optional()],
     run: (ctx, code: Lazy, time, name) => {
-      const ms = time ? parseDuration(time) : 0
+      const ms = time ? delay(time) : 0
       const tick = async () => {
         if (ctx.limits.signal?.aborted) return clear(kind, name, id)
         if (kind === "timeout" && name) timers.timeout.delete(name)
@@ -160,7 +166,6 @@ const clear = (kind: "timeout" | "interval", name?: string, id?: ReturnType<type
   const timer = name ? timers[kind].get(name) : id
   if (timer === undefined) return false
   clearTimeout(timer)
-  clearInterval(timer)
   if (name) timers[kind].delete(name)
   return true
 }
@@ -180,15 +185,15 @@ export default defineModule({
       run: (ctx, duration) =>
         new Promise<string>((resolve, reject) => {
           const signal = ctx.limits.signal
-          const timer = setTimeout(() => resolve(""), parseDuration(duration))
-          signal?.addEventListener(
-            "abort",
-            () => {
-              clearTimeout(timer)
-              reject(new DefeatError("Run aborted"))
-            },
-            { once: true },
-          )
+          const abort = () => {
+            clearTimeout(timer)
+            reject(new DefeatError("Run aborted"))
+          }
+          const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", abort)
+            resolve("")
+          }, delay(duration))
+          signal?.addEventListener("abort", abort, { once: true })
         }),
     }),
     defineFunction({ name: "$duration", args: [arg.string()], run: (_ctx, text) => parseDuration(text) }),

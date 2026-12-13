@@ -1,6 +1,7 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
 import type { Ctx } from "@/core/runtime/run"
 import type { Value } from "@/core/runtime/value"
+import { encode } from "@/core/stdlib/crypto"
 import { DefeatError } from "@/core/syntax/ast"
 
 interface Http {
@@ -18,18 +19,12 @@ const http = (ctx: Ctx) => {
   return state
 }
 
-const base64 = (bytes: Uint8Array) => {
-  let binary = ""
-  for (const b of bytes) binary += String.fromCharCode(b)
-  return btoa(binary)
-}
-
 const decode = async (res: Response, forced?: string): Promise<Value> => {
   if (forced === "Json") return res.json()
   if (forced === "Text") return res.text()
   const type = res.headers.get("content-type")?.split(";")[0] ?? ""
   if (type === "application/json") return res.json()
-  if (type.includes("image")) return base64(new Uint8Array(await res.arrayBuffer()))
+  if (type.includes("image")) return encode(new Uint8Array(await res.arrayBuffer()), "base64")
   return res.text()
 }
 
@@ -56,7 +51,11 @@ export default defineModule({
         if (!/^https?:\/\//.test(source)) throw new DefeatError("$httpAppendFile needs an http(s) URL")
         const form = http(ctx).form
         if (form)
-          form.append(key, await (await fetch(source)).blob(), new URL(source).pathname.split("/").pop() || "file")
+          form.append(
+            key,
+            await (await fetch(source, { signal: ctx.limits.signal })).blob(),
+            new URL(source).pathname.split("/").pop() || "file",
+          )
       },
     }),
     defineFunction({
@@ -86,7 +85,9 @@ export default defineModule({
         const { headers, body, form, contentType } = http(ctx)
         states.delete(ctx)
         const started = performance.now()
-        const res = await fetch(url, { method, headers, body: body ?? form }).catch(() => undefined)
+        const res = await fetch(url, { method, headers, body: body ?? form, signal: ctx.limits.signal }).catch(
+          () => undefined,
+        )
         if (!res) return undefined
         http(ctx).response = { headers: res.headers, ping: performance.now() - started }
         ctx.scope.set(variable ?? "result", await decode(res, contentType))

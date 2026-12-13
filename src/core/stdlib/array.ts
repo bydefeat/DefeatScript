@@ -42,6 +42,7 @@ const walk = <T>(
       if (n >= items.length) return false
       const i = backwards ? items.length - 1 - n : n
       const item = items[i] as Value
+      ctx.step()
       ctx.scope.set(element, item)
       return then(body(), (r) => {
         if (!(r instanceof Signal)) return !visit(r, item, i)
@@ -308,6 +309,7 @@ export default defineModule({
         const a = list(ctx, name)
         if (!a) return
         const compare = (x: Value, y: Value) => {
+          ctx.step()
           ctx.scope.set(first, x)
           ctx.scope.set(second, y)
           return then(returned(code)(), (r) => (r instanceof Signal ? r : Number(stringify(r))))

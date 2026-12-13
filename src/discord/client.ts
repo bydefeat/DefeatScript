@@ -17,7 +17,7 @@ import { Gateway } from "@/discord/gateway"
 import { handleInteraction, notify, syncCommands } from "@/discord/interactions"
 import { builtinModules } from "@/discord/modules"
 import { Rest } from "@/discord/rest"
-import { startSchedules } from "@/discord/schedule"
+import { startSchedules, stopSchedules } from "@/discord/schedule"
 import { trackInvites } from "@/discord/shared/invite"
 import { snowflakeTime } from "@/discord/views"
 import { memoryStore, type Store } from "@/store"
@@ -128,7 +128,7 @@ export class DefeatClient {
     const total = typeof wanted === "number" ? wanted : (gateway.shards ?? 1)
     const concurrency = gateway.session_start_limit?.max_concurrency ?? 1
     return new Promise<void>((resolve, reject) => {
-      let ready = 0
+      const ready = new Set<number>()
       for (let id = 0; id < total; id++) {
         const shard = new Gateway({
           token: this.options.token,
@@ -136,19 +136,23 @@ export class DefeatClient {
           url: gateway.url,
           reconnectDelay: this.options.reconnectDelay,
           shard: total > 1 ? [id, total] : undefined,
-          onError: (error) => (ready === total ? this.report(error) : reject(error)),
+          onError: (error) => (this.readyAt ? this.report(error) : reject(error)),
           onLifecycle: (event, data) =>
             this.runAll(event, { args: [], event: data, extras: event === "debug" ? data : undefined }),
           onDispatch: (event, data) => {
             if (event === "READY") {
               this.user = (data as GatewayReadyDispatchData).user
-              if (++ready === total) {
+              if (!this.readyAt && ready.add(id).size === total) {
                 this.readyAt = Date.now()
-                startSchedules(this)
+                startSchedules(this).catch((e) => this.report(e))
                 syncCommands(this).then(resolve, reject)
               }
             }
-            this.dispatch(event, data, id)
+            try {
+              this.dispatch(event, data, id)
+            } catch (e) {
+              this.report(e)
+            }
           },
         })
         this.gateways.push(shard)
@@ -165,6 +169,7 @@ export class DefeatClient {
 
   destroy(): void {
     for (const g of this.gateways.splice(0)) g.destroy()
+    stopSchedules(this)
   }
 
   private intents(): number {
@@ -173,13 +178,13 @@ export class DefeatClient {
     return bits
   }
 
-  private report(error: unknown): void {
+  report(error: unknown): void {
     if (this.options.onError) this.options.onError(error)
     else console.error(error)
     if (this.commands.some((c) => c.type === "error")) {
       const message = error instanceof Error ? error.message : String(error)
       for (const c of this.commands)
-        if (c.type === "error") this.run(c, { args: [], event: { message }, extras: message })
+        if (c.type === "error") this.execute(c, { args: [], event: { message }, extras: message }, false)
     }
   }
 
@@ -224,7 +229,8 @@ export class DefeatClient {
     }
     if (name === "messageUpdate" && this.options.respondOnEdit && (data as APIMessage).author) {
       const edited = data as APIMessage
-      if (Date.now() - snowflakeTime(edited.id) <= this.options.respondOnEdit) this.onMessage(edited, true)
+      if (edited.edited_timestamp && Date.now() - snowflakeTime(edited.id) <= this.options.respondOnEdit)
+        this.onMessage(edited, true)
     }
     if (name === "messageCreate") {
       notify(event, data)
@@ -292,10 +298,6 @@ export class DefeatClient {
 
   private runAll(type: string, data: Omit<DiscordData, "client" | "container">): void {
     for (const c of this.commands) if (c.type === type) this.execute(c, data, type !== "error")
-  }
-
-  private run(c: CompiledCommand, data: Omit<DiscordData, "client" | "container">): void {
-    this.execute(c, data, false)
   }
 
   async execute(c: CompiledCommand, data: Omit<DiscordData, "client" | "container">, report = true): Promise<void> {

@@ -16,7 +16,10 @@ const without = (ctx: Ctx, kind: Kind) =>
     ctx,
     parsed(ctx).filter((k) => k !== kind),
   )
-const withKind = (ctx: Ctx, kind: Kind) => setParse(ctx, [...new Set([...parsed(ctx), kind])])
+const withKind = (ctx: Ctx, kind: "users" | "roles") => {
+  delete mentions(ctx)[kind]
+  setParse(ctx, [...new Set([...parsed(ctx), kind])])
+}
 
 const channelIds = (m: Message) => [...new Set([...m.content.matchAll(/<#(\d+)>/g)].map((x) => x[1] as string))]
 

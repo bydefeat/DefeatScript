@@ -1,34 +1,8 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { arg, defineFunction } from "@/core"
-import { type ClientOptions, type Command, DefeatClient } from "@/discord"
+import { DefeatClient } from "@/discord"
 import { routeKey } from "@/discord/rest"
-import { fakeDiscord, waitFor } from "@/test/fake-discord"
-
-let cleanup: (() => void)[] = []
-afterEach(() => {
-  for (const fn of cleanup) fn()
-  cleanup = []
-})
-
-const start = async (commands: Command[] | string, options: Partial<ClientOptions> = {}) => {
-  const discord = fakeDiscord()
-  const errors: unknown[] = []
-  const client = new DefeatClient({
-    token: "test-token",
-    prefixes: ["!"],
-    commands,
-    api: discord.api,
-    reconnectDelay: 10,
-    onError: (e) => errors.push(e),
-    ...options,
-  })
-  cleanup.push(
-    () => client.destroy(),
-    () => discord.stop(),
-  )
-  await client.login()
-  return { discord, client, errors }
-}
+import { start, waitFor } from "@/test/harness"
 
 describe("gateway", () => {
   test("identifies with token and intents and resolves on READY", async () => {
@@ -62,11 +36,7 @@ describe("gateway", () => {
   })
 
   test("fatal close code rejects login", async () => {
-    const discord = fakeDiscord()
-    cleanup.push(() => discord.stop())
-    const client = new DefeatClient({ token: "bad", api: discord.api })
-    cleanup.push(() => client.destroy())
-    await expect(client.login()).rejects.toThrow("Gateway closed with code 4004")
+    await expect(start([], { token: "bad" })).rejects.toThrow("Gateway closed with code 4004")
   })
 })
 

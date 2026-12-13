@@ -149,9 +149,6 @@ export async function send(ctx: Ctx): Promise<APIMessage | undefined> {
   return respond(data.client, i, container).catch(() => undefined)
 }
 
-const report = (client: DefeatClient, e: unknown) =>
-  client.options.onError ? client.options.onError(e) : console.error(e)
-
 async function execute(client: DefeatClient, program: Program, i: Interaction, command?: Command) {
   const data: DiscordData = { client, container: new Container(), interaction: i, event: i, args: [], command }
   try {
@@ -160,7 +157,7 @@ async function execute(client: DefeatClient, program: Program, i: Interaction, c
     data.container.content = output
     await respond(client, i, data.container)
   } catch (e) {
-    report(client, e)
+    client.report(e)
   }
 }
 
@@ -210,7 +207,7 @@ export function handleInteraction(client: DefeatClient, raw: unknown): void {
 }
 
 export async function syncCommands(client: DefeatClient): Promise<void> {
-  const dir = (client.options as { applicationCommands?: string }).applicationCommands
+  const dir = client.options.applicationCommands
   if (!dir) return
   await loadSlashCommands(client, dir)
   if (hasSlashCommands(client))

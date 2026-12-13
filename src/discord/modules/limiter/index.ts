@@ -1,5 +1,6 @@
 import type { APIChannel, APIGuildMember } from "discord-api-types/v10"
 import {
+  type Arg,
   arg,
   type Ctx,
   DefeatError,
@@ -12,6 +13,7 @@ import {
   stringify,
   then,
 } from "@/core"
+import { matchEnum } from "@/core/check"
 import { contextChannel, contextUser, discord } from "@/discord/data"
 
 const fail = (code: Lazy | undefined): MaybePromise<Result> =>
@@ -47,7 +49,11 @@ export default defineModule({
       },
     }),
     only("$onlyForGuilds", (_ctx, ids, guild) => ids.includes(guild)),
-    only("$onlyForChannels", (ctx, ids) => ids.includes(contextChannel(ctx, "$onlyForChannels"))),
+    defineFunction({
+      name: "$onlyForChannels",
+      args: [arg.lazy(), arg.string().rest()],
+      run: (ctx, code, ids) => (ids.includes(contextChannel(ctx, "$onlyForChannels")) ? undefined : fail(code)),
+    }),
     only("$onlyForCategories", async (ctx, ids) => {
       const channel: APIChannel = await discord(ctx).client.fetchChannel(contextChannel(ctx, "$onlyForCategories"))
       const parent = "parent_id" in channel ? channel.parent_id : undefined
@@ -73,11 +79,19 @@ export default defineModule({
         if (!fn) throw new DefeatError(`$callFunction: unknown function "${name}"`)
         if (fn.tier === "unsafe" && !client.options.allowUnsafe)
           throw new DefeatError(`$callFunction: ${fn.name} is unsafe and disabled (enable allowUnsafe to use it)`)
-        const convert = (kind: string, v: string | undefined) =>
-          v === undefined ? v : kind === "number" ? Number(v) : kind === "bool" ? v === "true" : v
+        const convert = (spec: Arg, v: string | undefined) => {
+          if (v === undefined || (v === "" && spec.isOptional)) return undefined
+          if (spec.kind === "number") return Number(v)
+          if (spec.kind === "bool") return v === "true"
+          if (spec.kind !== "enum") return v
+          const found = matchEnum(spec.values ?? [], v)
+          if (found === undefined)
+            throw new DefeatError(`$callFunction: ${fn.name} expects one of ${spec.values?.join(", ")}, got "${v}"`)
+          return found
+        }
         const args = (fn.args ?? []).map((spec, i) => {
-          if (spec.isRest) return values.slice(i).map((v) => convert(spec.kind, v))
-          const v = convert(spec.kind, values[i])
+          if (spec.isRest) return values.slice(i).map((v) => convert(spec, v))
+          const v = convert(spec, values[i])
           if (spec.kind === "lazy") return () => v ?? ""
           const truth = (v ?? "") !== "" && v !== "false"
           if (spec.kind === "lazyExpr") return () => truth

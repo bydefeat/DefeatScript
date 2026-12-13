@@ -4,7 +4,7 @@ import { parseDuration } from "@/core/stdlib/time"
 import { auditReason, contextGuild, contextUser, discord } from "@/discord/data"
 import {
   activityProps,
-  emojiString,
+  emojiText,
   flagNames,
   hasPerms,
   ID,
@@ -275,7 +275,7 @@ export default defineModule({
       run: async (ctx, g, u, type) => {
         const status = customStatus(await loadMember(ctx, "$memberCustomStatus", g, u))
         if (!status) return null
-        return type === "emoji" ? (status.emoji ? emojiString(status.emoji) : null) : (status.state ?? null)
+        return type === "emoji" ? emojiText(status.emoji) : (status.state ?? null)
       },
     }),
     defineFunction({

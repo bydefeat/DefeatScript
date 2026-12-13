@@ -28,10 +28,9 @@ export class Container {
   }
 
   isEmpty(): boolean {
-    const embeds = this.embeds.filter((e) => Object.keys(e).length)
     return (
       !this.content.trim() &&
-      embeds.length === 0 &&
+      this.liveEmbeds().length === 0 &&
       this.components.length === 0 &&
       this.files.length === 0 &&
       !this.extra.poll &&
@@ -39,12 +38,15 @@ export class Container {
     )
   }
 
+  liveEmbeds() {
+    return this.embeds.filter((e) => Object.values(e).some((v) => v !== undefined))
+  }
+
   payload(replyTo?: string): (RESTPostAPIChannelMessageJSONBody & Record<string, unknown>) | null {
     if (this.isEmpty()) return null
     const target = this.replyTo ?? (this.reply ? replyTo : undefined)
     return {
-      content: this.content,
-      embeds: this.embeds.filter((e) => Object.keys(e).length),
+      ...(this.flags & 32768 ? {} : { content: this.content, embeds: this.liveEmbeds() }),
       components: this.components as RESTPostAPIChannelMessageJSONBody["components"],
       ...(this.flags ? { flags: this.flags } : {}),
       ...(this.files.length

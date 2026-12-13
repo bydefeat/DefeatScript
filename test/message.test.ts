@@ -82,7 +82,7 @@ describe("message getters", () => {
     const { discord } = await start([
       { name: "p", code: "$pinMessage|$addMessageReactions[200;100;👍;x]|$deleteMessage[200;1;2]" },
     ])
-    discord.routes.set("PUT /channels/200/pins/100", null)
+    discord.routes.set("PUT /channels/200/messages/pins/100", null)
     discord.routes.set(`PUT /channels/200/messages/100/reactions/${encodeURIComponent("👍")}/@me`, null)
     discord.routes.set("POST /channels/200/messages/bulk-delete", null)
     expect((await reply(discord, "!p"))?.content).toBe("true|1|2")

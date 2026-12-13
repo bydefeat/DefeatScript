@@ -23,10 +23,10 @@ export function check(ast: Part[], registry: Registry, source: string, options: 
       given.forEach(visit)
       return
     }
-    if (def.ignoreArgs) return
     if (def.tier === "unsafe" && !options.allowUnsafe) {
       report(`${c.name} is unsafe and disabled (enable allowUnsafe to use it)`, c)
     }
+    if (def.ignoreArgs) return
 
     const specs = def.args ?? []
     const last = specs[specs.length - 1]

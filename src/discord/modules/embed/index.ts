@@ -3,7 +3,11 @@ import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core
 import { discord } from "@/discord/data"
 import { parseColor } from "@/discord/views"
 
-const embed = (ctx: Ctx, index: number | undefined): APIEmbed => discord(ctx).container.embed(index ?? 0)
+const embed = (ctx: Ctx, index = 0): APIEmbed => {
+  if (!Number.isInteger(index) || index < 0 || index > 9)
+    throw new DefeatError(`Embed index must be a whole number from 0 to 9, got ${index}`)
+  return discord(ctx).container.embed(index)
+}
 
 const color = (text: string): number => {
   const c = parseColor(text)
@@ -36,7 +40,7 @@ export default defineModule({
       e.thumbnail = v ? { url: v } : undefined
     }),
     setter("$embedURL", (e, v) => {
-      e.url = v
+      e.url = v || undefined
     }),
     defineFunction({
       name: "$title",
@@ -51,14 +55,14 @@ export default defineModule({
       name: "$footer",
       args: [arg.string(), arg.string().optional(), arg.number().optional()],
       run: (ctx, text, icon, index) => {
-        embed(ctx, index).footer = { text, icon_url: icon || undefined }
+        embed(ctx, index).footer = text ? { text, icon_url: icon || undefined } : undefined
       },
     }),
     defineFunction({
       name: "$author",
       args: [arg.string(), arg.string().optional(), arg.string().optional(), arg.number().optional()],
       run: (ctx, name, icon, url, index) => {
-        embed(ctx, index).author = { name, icon_url: icon || undefined, url: url || undefined }
+        embed(ctx, index).author = name ? { name, icon_url: icon || undefined, url: url || undefined } : undefined
       },
     }),
     defineFunction({

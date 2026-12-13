@@ -12,11 +12,6 @@ export class DiscordAPIError extends Error {
   }
 }
 
-interface Bucket {
-  remaining: number
-  resetAt: number
-}
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export const routeKey = (method: string, path: string) =>
@@ -26,7 +21,7 @@ export class Rest {
   private readonly token: string
   private readonly api: string
   private readonly queues = new Map<string, Promise<unknown>>()
-  private readonly buckets = new Map<string, Bucket>()
+  private readonly buckets = new Map<string, number>()
   private globalUntil = 0
 
   constructor(token: string, api = "https://discord.com/api/v10") {
@@ -41,6 +36,8 @@ export class Rest {
     headers?: Record<string, string>,
     files?: FileUpload[],
   ): Promise<T> {
+    if (/[#\\]|\?.*\/|(^|\/)(\.|%2e){1,2}(\/|\?|$)/i.test(path))
+      return Promise.reject(new Error(`Invalid Discord API path: ${path}`))
     const key = routeKey(method, path)
     const previous = this.queues.get(key) ?? Promise.resolve()
     const next = previous.then(
@@ -64,14 +61,15 @@ export class Rest {
     files: FileUpload[] | undefined,
     attempt: number,
   ): Promise<T> {
-    const bucket = this.buckets.get(key)
-    const waitUntil = Math.max(this.globalUntil, bucket && bucket.remaining <= 0 ? bucket.resetAt : 0)
+    const waitUntil = Math.max(this.globalUntil, this.buckets.get(key) ?? 0)
+    this.buckets.delete(key)
     if (waitUntil > Date.now()) await sleep(waitUntil - Date.now())
 
-    let payload: string | FormData | undefined = body === undefined ? undefined : JSON.stringify(body)
+    let payload: string | FormData | undefined =
+      body === undefined || body instanceof FormData ? body : JSON.stringify(body)
     if (files?.length) {
       const form = new FormData()
-      if (payload !== undefined) form.append("payload_json", payload)
+      if (typeof payload === "string") form.append("payload_json", payload)
       files.forEach((f, i) => {
         form.append(`files[${i}]`, new Blob([f.data as BlobPart]), f.name)
       })
@@ -90,9 +88,8 @@ export class Rest {
 
     const remaining = res.headers.get("x-ratelimit-remaining")
     const resetAfter = res.headers.get("x-ratelimit-reset-after")
-    if (remaining !== null && resetAfter !== null) {
-      this.buckets.set(key, { remaining: Number(remaining), resetAt: Date.now() + Number(resetAfter) * 1000 })
-    }
+    if (remaining !== null && resetAfter !== null && Number(remaining) <= 0)
+      this.buckets.set(key, Date.now() + Number(resetAfter) * 1000)
 
     if (res.status === 429) {
       const data = (await res.json().catch(() => ({}))) as { retry_after?: number; global?: boolean }

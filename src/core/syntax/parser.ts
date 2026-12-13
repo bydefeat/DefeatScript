@@ -32,15 +32,20 @@ class Parser {
     let depth = 0
     let buf = ""
     let bufStart = 0
+    let escaped: number[] = []
     const flush = () => {
-      if (buf) out.push({ kind: "text", value: buf, span: { start: bufStart, end: this.i } })
+      const span = { start: bufStart, end: this.i }
+      if (buf)
+        out.push(escaped.length ? { kind: "text", value: buf, span, escaped } : { kind: "text", value: buf, span })
       buf = ""
+      escaped = []
     }
 
     while (this.i < src.length) {
       const c = src.charCodeAt(this.i)
       if (c === BACKSLASH && this.i + 1 < src.length) {
         if (!buf) bufStart = this.i
+        escaped.push(buf.length)
         buf += src[this.i + 1]
         this.i += 2
         continue

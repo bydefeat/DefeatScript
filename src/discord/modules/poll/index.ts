@@ -49,7 +49,7 @@ export default defineModule({
         discord(ctx).container.extra.poll = {
           question: { text: question },
           answers: [],
-          duration: parseDuration(duration) / 3_600_000,
+          duration: Math.max(1, Math.round(parseDuration(duration) / 3_600_000)),
           allow_multiselect: multiselect ?? false,
           layout_type: layout ? enumOf("PollLayoutType").indexOf(layout) + 1 : undefined,
         }

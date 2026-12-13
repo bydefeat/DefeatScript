@@ -2,6 +2,7 @@ import { type APIRole, PermissionFlagsBits, RoleFlags } from "discord-api-types/
 import { arg, defineFunction, defineModule } from "@/core"
 import { contextGuild, discord } from "@/discord/data"
 import { flagNames, hex, ID, join, loadGuild, type Out, ok, PERMS, permBits, rank } from "@/discord/shared/member"
+import { count } from "@/discord/shared/message"
 import {
   color,
   colorChoice,
@@ -39,7 +40,7 @@ export default defineModule({
         const body = {
           name,
           colors: primary === undefined ? undefined : { primary_color: primary },
-          icon: await image(icon),
+          icon: await image(ctx, icon),
           hoist: hoist ?? false,
           mentionable: mentionable ?? false,
           permissions: String(permBits(perms)),
@@ -56,7 +57,7 @@ export default defineModule({
         return createRole(ctx, "$cloneRole", g, {
           name: name || role.name,
           colors: role.colors ?? { primary_color: role.color },
-          icon: icon ? await image(icon) : null,
+          icon: icon ? await image(ctx, icon) : null,
           hoist: role.hoist,
           mentionable: role.mentionable,
           permissions: role.permissions,
@@ -69,10 +70,7 @@ export default defineModule({
       args: [arg.string(), arg.string().rest()],
       run: async (ctx, g, roles) => {
         const guild = contextGuild(ctx, "$deleteRoles", g)
-        let count = 0
-        for (const r of roles)
-          if (await ok(discord(ctx).client.rest.request("DELETE", `/guilds/${guild}/roles/${r}`))) count++
-        return count
+        return count(roles, (r) => discord(ctx).client.rest.request("DELETE", `/guilds/${guild}/roles/${r}`))
       },
     }),
     defineFunction({
@@ -93,7 +91,7 @@ export default defineModule({
         return editRole(ctx, "$editRole", g, r, {
           name: name || undefined,
           colors: primary === undefined ? undefined : { primary_color: primary },
-          icon: await image(icon),
+          icon: await image(ctx, icon),
           hoist,
           mentionable,
           permissions: given.length ? String(permBits(given)) : undefined,
@@ -115,7 +113,7 @@ export default defineModule({
     defineFunction({
       name: "$editRoleIcon",
       args: [arg.string(), arg.string(), arg.string().optional()],
-      run: async (ctx, g, r, icon) => editRole(ctx, "$editRoleIcon", g, r, { icon: (await image(icon)) ?? null }),
+      run: async (ctx, g, r, icon) => editRole(ctx, "$editRoleIcon", g, r, { icon: (await image(ctx, icon)) ?? null }),
     }),
     defineFunction({
       name: "$editRoleName",

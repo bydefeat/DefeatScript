@@ -45,7 +45,18 @@ export interface Position {
   exact: boolean
 }
 
+const json = (s: string) => JSON.stringify(s).slice(1, -1)
+const QUOTES: [string, (s: string) => string][] = [
+  ['"', json],
+  ["'", (s) => json(s).replaceAll('\\"', '"').replaceAll("'", "\\'")],
+  ["`", (s) => s.replace(/[\\`]|\$\{/g, "\\$&")],
+]
+
 export const where = (text: string, code: string, offset: number): Position => {
+  for (const [q, esc] of QUOTES) {
+    const at = text.indexOf(q + esc(code) + q)
+    if (at !== -1) return { ...locate(text, at + 1 + esc(code.slice(0, offset)).length), exact: true }
+  }
   const base = text.indexOf(code)
   return base === -1 ? { ...locate(code, offset), exact: false } : { ...locate(text, base + offset), exact: true }
 }

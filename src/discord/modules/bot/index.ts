@@ -278,7 +278,12 @@ export default defineModule({
     defineFunction({
       name: "$hasExtension",
       args: [arg.string()],
-      run: (ctx, name) => !!discord(ctx).client.options.functions?.some((f) => f.name === name && "functions" in f),
+      run: (ctx, name) => {
+        const { extensions, functions } = discord(ctx).client.options
+        return !!(
+          extensions?.some((e) => e.name === name) || functions?.some((f) => f.name === name && "functions" in f)
+        )
+      },
     }),
     defineFunction({ name: "$ping", run: (ctx) => discord(ctx).client.ping }),
     defineFunction({ name: "$setBotAvatar", args: [arg.string()], run: editMe("/users/@me", "avatar") }),

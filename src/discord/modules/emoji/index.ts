@@ -196,7 +196,7 @@ export default defineModule({
       run: async (ctx, name, src, returnId) => {
         const { client } = discord(ctx)
         const e = await client.rest
-          .request<Emoji>("POST", `/applications/${appId(client)}/emojis`, { name, image: await dataURI(src) })
+          .request<Emoji>("POST", `/applications/${appId(client)}/emojis`, { name, image: await dataURI(ctx, src) })
           .catch(() => undefined)
         if (e) appCache.get(client)?.push(e)
         return returnId !== false ? (e?.id ?? undefined) : undefined
@@ -209,7 +209,7 @@ export default defineModule({
         const e = await discord(ctx)
           .client.rest.request<Emoji>("POST", `/guilds/${guild}/emojis`, {
             name,
-            image: await dataURI(src),
+            image: await dataURI(ctx, src),
             roles: roles.some(Boolean) ? roles.filter(Boolean) : undefined,
           })
           .catch(() => undefined)
@@ -240,6 +240,7 @@ export default defineModule({
       args: [arg.string(), arg.string()],
       run: (ctx, emoji, name) => {
         const { client } = discord(ctx)
+        appCache.delete(client)
         return ok(
           client.rest.request("PATCH", `/applications/${appId(client)}/emojis/${emojiId(emoji) ?? emoji}`, { name }),
         )

@@ -7,6 +7,7 @@ import { Container } from "@/discord/container"
 import { contextChannel, discord } from "@/discord/data"
 import {
   count,
+  eventField,
   findMessage,
   flagNames,
   list,
@@ -77,7 +78,12 @@ const row = (components: Value[]) => ({ type: 1, components })
 const isTop = (v: Value | undefined) => TOP_LEVEL.includes((v as { type?: number } | null)?.type ?? 0)
 
 const fetchFiles = (msg: Pick<APIMessage, "attachments">) =>
-  Promise.all(msg.attachments.map(async (a) => ({ name: a.filename, data: (await loadFile(a.url)).data })))
+  Promise.all(
+    msg.attachments.map(async (a) => ({
+      name: a.filename,
+      data: new Uint8Array(await (await fetch(a.url)).arrayBuffer()),
+    })),
+  )
 
 const loadSnapshot = async (ctx: Ctx, msg: Partial<APIMessage>) => {
   const { container } = discord(ctx)
@@ -107,7 +113,7 @@ export default defineModule({
           .replace(/<(?:@[&!]?|#)\d{16,23}>/g, "")
           .trim()
           .split(/ +/)
-        return index !== undefined && end ? words.slice(index, end) : args(ctx, index, undefined, words)
+        return args(ctx, index, end, words)
       },
     }),
     defineFunction({
@@ -117,7 +123,7 @@ export default defineModule({
     }),
     defineFunction({
       name: "$messageID",
-      run: (ctx) => discord(ctx).message?.id ?? plain((discord(ctx).event as { message_id?: string })?.message_id),
+      run: (ctx) => discord(ctx).message?.id ?? plain(eventField(ctx, "message_id")),
     }),
     read("$messageContent", (m) => m.content),
     read("$messageCreatedAt", (m) => snowflakeTime(m.id)),
@@ -379,7 +385,7 @@ export default defineModule({
       run: async (ctx, src, name, asText, encoding, description) => {
         const data = asText
           ? new Uint8Array(Buffer.from(src, (encoding || "utf-8") as BufferEncoding))
-          : (await loadFile(src)).data
+          : (await loadFile(ctx, src)).data
         discord(ctx).container.files.push({ name, data, description: description || undefined })
       },
     }),
@@ -475,10 +481,18 @@ export default defineModule({
       run: async (ctx, c, messages) => {
         const { client } = discord(ctx)
         const channel = contextChannel(ctx, "$deleteMessage", c)
-        if (messages.length <= 1)
-          return count(messages, (id) => client.rest.request("DELETE", `/channels/${channel}/messages/${id}`))
-        const sent = await ok(client.rest.request("POST", `/channels/${channel}/messages/bulk-delete`, { messages }))
-        return sent ? messages.length : 0
+        const unique = [...new Set(messages)]
+        let n = 0
+        for (let i = 0; i < unique.length; i += 100) {
+          const chunk = unique.slice(i, i + 100)
+          if (chunk.length === 1)
+            n += await count(chunk, (id) => client.rest.request("DELETE", `/channels/${channel}/messages/${id}`))
+          else if (
+            await ok(client.rest.request("POST", `/channels/${channel}/messages/bulk-delete`, { messages: chunk }))
+          )
+            n += chunk.length
+        }
+        return n
       },
     }),
     defineFunction({
@@ -519,8 +533,8 @@ export default defineModule({
     act("$deleteAllMessageReactions", (client, c, m) =>
       client.rest.request("DELETE", `/channels/${c}/messages/${m}/reactions`),
     ),
-    act("$pinMessage", (client, c, m) => client.rest.request("PUT", `/channels/${c}/pins/${m}`)),
-    act("$unpinMessage", (client, c, m) => client.rest.request("DELETE", `/channels/${c}/pins/${m}`)),
+    act("$pinMessage", (client, c, m) => client.rest.request("PUT", `/channels/${c}/messages/pins/${m}`)),
+    act("$unpinMessage", (client, c, m) => client.rest.request("DELETE", `/channels/${c}/messages/pins/${m}`)),
     act("$publishMessage", (client, c, m) => client.rest.request("POST", `/channels/${c}/messages/${m}/crosspost`)),
     act("$removeAttachments", (client, c, m) =>
       client.rest.request("PATCH", `/channels/${c}/messages/${m}`, { attachments: [] }),

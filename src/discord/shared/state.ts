@@ -52,6 +52,7 @@ import {
 import type { Ctx } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import { discord } from "@/discord/data"
+import { stickerURL } from "@/discord/shared/message-props"
 import { avatarURL, CDN, plain, snowflakeTime } from "@/discord/views"
 
 export type Env = { client: DefeatClient; now: unknown; old: unknown }
@@ -376,11 +377,7 @@ export const message = {
       i.attachments?.map((a) => a.url),
       sep,
     ),
-  stickers: (i: Message, sep?: string) =>
-    list(
-      i.sticker_items?.map((s) => `${CDN}/stickers/${s.id}.png`),
-      sep,
-    ),
+  stickers: (i: Message, sep?: string) => list(i.sticker_items?.map(stickerURL), sep),
   embeds: (i: Message) => i.embeds,
   crosspostable: (i: Message, _: string | undefined, env: Env) =>
     i.author?.id === env.client.user?.id &&
@@ -482,8 +479,7 @@ export const sticker = {
   guildID: (i: APISticker) => i.guild_id,
   authorID: (i: APISticker) => i.user?.id,
   timestamp: (i: APISticker) => snowflakeTime(i.id),
-  url: (i: APISticker) =>
-    `${CDN}/stickers/${i.id}.${i.format_type === StickerFormatType.Lottie ? "json" : i.format_type === StickerFormatType.GIF ? "gif" : "png"}`,
+  url: stickerURL,
   format: (i: APISticker) => named(StickerFormatType, i.format_type),
   available: (i: APISticker) => i.available,
   tags: (i: APISticker) => i.tags,
@@ -587,7 +583,7 @@ export const bulk = {
     ),
   stickers: (i: Bulk, sep?: string) =>
     list(
-      i.flatMap((m) => m.sticker_items?.map((s) => `${CDN}/stickers/${s.id}.png`) ?? []),
+      i.flatMap((m) => m.sticker_items?.map(stickerURL) ?? []),
       sep,
     ),
   users: (i: Bulk, sep?: string) => list(i.map((m) => m.author?.id).filter(Boolean), sep),

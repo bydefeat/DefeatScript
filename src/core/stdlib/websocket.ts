@@ -1,17 +1,12 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
 import type { Value } from "@/core/runtime/value"
+import { parseJSON } from "@/core/stdlib/json"
 
 const sockets = new Map<number, WebSocket>()
 let nextId = 0
 
-const parse = (data: unknown): Value => {
-  const text = typeof data === "string" ? data : new TextDecoder().decode(data as ArrayBuffer)
-  try {
-    return JSON.parse(text)
-  } catch {
-    return text
-  }
-}
+const parse = (data: unknown): Value =>
+  parseJSON(typeof data === "string" ? data : new TextDecoder().decode(data as ArrayBuffer))
 
 const params = (event: Event): Value[] => {
   const e = event as Event & { data?: unknown; code?: number; reason?: string; message?: string }
@@ -50,7 +45,10 @@ export default defineModule({
             const name = names[i]
             if (name) ctx.scope.set(name, value)
           })
-          await Promise.resolve(callback()).catch(() => {})
+          ctx.steps = 0
+          await Promise.resolve()
+            .then(callback)
+            .catch(() => {})
         })
       },
     }),

@@ -5,12 +5,12 @@ import type {
   APISoundboardSound,
   APIStageInstance,
   APITemplate,
-  APIWebhook,
 } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
 import { parseDuration } from "@/core/stdlib/time"
 import { contextGuild, contextUser, discord } from "@/discord/data"
 import { registerGuildCommands } from "@/discord/interactions"
+import { CHANNEL_TYPES } from "@/discord/shared/channel"
 import {
   AutomodRuleProps,
   cdn,
@@ -27,13 +27,14 @@ import {
   pickAll,
   request,
   ScheduledEventProps,
+  SoundProps,
   time,
   values,
+  WebhookProps,
 } from "@/discord/shared/guild"
-import { CDN, plain, snowflakeTime } from "@/discord/views"
+import { plain, snowflakeTime } from "@/discord/views"
 
 const ID = /^\d{16,20}$/
-const CHANNEL_TYPES = [0, 1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15, 16, 5, 10, 11, 12]
 const LOCALES = [
   "id",
   "en-US",
@@ -69,7 +70,7 @@ const LOCALES = [
   "vi",
 ]
 
-const feature = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase()
+const feature = (name: string) => name.replace(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, "_").toUpperCase()
 const tier = (g: Guild, limits: number[]) => limits[g.premium_tier] ?? null
 const members = (g: Guild) => g.members ?? []
 const channels = (ctx: Ctx, g: Guild) => g.channels ?? request<APIChannel[]>(ctx, "GET", `/guilds/${g.id}/channels`)
@@ -120,33 +121,6 @@ const fetched = <T>(
       return pickAll(props, unwrap ? unwrap(res) : (res as T[]), prop, sep)
     },
   })
-
-const WebhookProps: Props<APIWebhook> = {
-  id: (w) => w.id,
-  name: (w) => w.name,
-  type: (w) => nameAt("WebhookType", w.type, 1),
-  avatar: (w) => cdn(`avatars/${w.id}`, w.avatar),
-  ownerID: (w) => w.user?.id,
-  channelID: (w) => w.channel_id,
-  guildID: (w) => w.guild_id,
-  sourceChannelID: (w) => w.source_channel?.id,
-  sourceGuildID: (w) => w.source_guild?.id,
-  timestamp: (w) => snowflakeTime(w.id),
-  token: (w) => w.token,
-  url: (w) => (w.token ? `https://discord.com/api/webhooks/${w.id}/${w.token}` : null),
-}
-
-const SoundProps: Props<APISoundboardSound> = {
-  name: (s) => s.name,
-  id: (s) => s.sound_id,
-  guildID: (s) => s.guild_id,
-  userID: (s) => s.user?.id,
-  emoji: (s) => (s.emoji_id ? `<:${s.emoji_name}:${s.emoji_id}>` : s.emoji_name),
-  volume: (s) => s.volume,
-  timestamp: (s) => snowflakeTime(s.sound_id),
-  available: (s) => s.available ?? false,
-  url: (s) => `${CDN}/soundboard-sounds/${s.sound_id}`,
-}
 
 const StageProps: Props<APIStageInstance> = {
   channelID: (s) => s.channel_id,
@@ -200,14 +174,10 @@ const set = (name: string, field: string, value: (v: string | undefined) => unkn
       ),
   })
 
-const setEnum = (name: string, field: string, enumName: string, map: (v: string) => unknown, required = false) =>
+const setEnum = (name: string, field: string, enumName: string, map: (v: string) => unknown) =>
   defineFunction({
     name,
-    args: [
-      arg.string(),
-      required ? arg.enum(values(enumName)) : arg.enum(values(enumName)).optional(),
-      arg.string().optional(),
-    ],
+    args: [arg.string(), arg.enum(values(enumName)).optional(), arg.string().optional()],
     run: (ctx, id, v, reason) =>
       ok(request(ctx, "PATCH", `/guilds/${contextGuild(ctx, name, id)}`, { [field]: v ? map(v) : null }, reason)),
   })
@@ -415,7 +385,7 @@ export default defineModule({
       brackets: false,
       args: [arg.string().optional(), arg.enum(values("ChannelType")).rest()],
       run: async (ctx, id, types) => {
-        const wanted = (types ?? []).map((t) => CHANNEL_TYPES[values("ChannelType").indexOf(t)])
+        const wanted = (types ?? []).map((t) => CHANNEL_TYPES[t])
         const all = await channels(ctx, await guildOf(ctx, "$guildChannelCount", id))
         return wanted.length ? all.filter((c) => wanted.includes(c.type)).length : all.length
       },

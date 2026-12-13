@@ -1,7 +1,8 @@
 import type { APIMessage, APIWebhook } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
 import { contextChannel, discord } from "@/discord/data"
-import { enumOf, isId, maybe, ok, resetContainer, toDataURI, webhookProp, webhookURL } from "@/discord/shared/channel"
+import { enumOf, isId, maybe, ok, resetContainer, toDataURI, webhookProp } from "@/discord/shared/channel"
+import { request } from "@/discord/shared/guild"
 import { plain } from "@/discord/views"
 
 const fetchWebhook = (ctx: Ctx, id: string) => discord(ctx).client.rest.request<APIWebhook>("GET", `/webhooks/${id}`)
@@ -43,11 +44,10 @@ export default defineModule({
       args: [arg.string(), arg.string(), arg.string().optional()],
       run: async (ctx, id, name, avatar) => {
         const w = await maybe(
-          discord(ctx).client.rest.request<APIWebhook>(
-            "POST",
-            `/channels/${contextChannel(ctx, "$webhookCreate", id)}/webhooks`,
-            { name, avatar: await toDataURI(avatar) },
-          ),
+          request<APIWebhook>(ctx, "POST", `/channels/${contextChannel(ctx, "$webhookCreate", id)}/webhooks`, {
+            name,
+            avatar: await toDataURI(ctx, avatar),
+          }),
         )
         return w?.id
       },
@@ -56,7 +56,7 @@ export default defineModule({
       name: "$webhookDelete",
       args: [arg.string()],
       run: async (ctx, id) => {
-        await maybe(discord(ctx).client.rest.request("DELETE", `/webhooks/${id}`))
+        await maybe(request(ctx, "DELETE", `/webhooks/${id}`))
       },
     }),
     defineFunction({
@@ -64,9 +64,9 @@ export default defineModule({
       args: [arg.string(), arg.string().optional(), arg.string().optional()],
       run: async (ctx, id, name, avatar) =>
         ok(
-          discord(ctx).client.rest.request("PATCH", `/webhooks/${id}`, {
+          request(ctx, "PATCH", `/webhooks/${id}`, {
             name: name || undefined,
-            avatar: await toDataURI(avatar),
+            avatar: await toDataURI(ctx, avatar),
           }),
         ),
     }),
@@ -143,7 +143,7 @@ export default defineModule({
     defineFunction({
       name: "$webhookURL",
       args: [arg.string()],
-      run: async (ctx, id) => webhookURL(await fetchWebhook(ctx, id)),
+      run: async (ctx, id) => webhookProp(await fetchWebhook(ctx, id), "url"),
     }),
   ],
 })
