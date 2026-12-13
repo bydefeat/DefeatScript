@@ -76,8 +76,8 @@ describe("derived events", () => {
     discord.dispatch("CHANNEL_UPDATE", { id: "200", name: "renamed", type: 0, guild_id: "400" })
     discord.dispatch("GUILD_ROLE_UPDATE", { guild_id: "400", role: { id: "5", name: "new role" } })
     await waitFor(() => seen.length === 2)
-    expect((seen[0]?.old as { name: string }).name).toBe("general")
-    expect((seen[1]?.old as { name: string }).name).toBe("old role")
+    expect((seen[0]?.old as { name: string } | undefined)?.name).toBe("general")
+    expect((seen[1]?.old as { name: string } | undefined)?.name).toBe("old role")
   })
 })
 

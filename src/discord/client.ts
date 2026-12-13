@@ -195,7 +195,10 @@ export class DefeatClient {
 
   async execute(c: CompiledCommand, data: Omit<DiscordData, "client" | "container">, report = true): Promise<void> {
     const container = new Container()
-    const runData = { ...data, command: c.command, client: this, container } satisfies DiscordData as Record<string, unknown>
+    const runData = { ...data, command: c.command, client: this, container } satisfies DiscordData as Record<
+      string,
+      unknown
+    >
     try {
       const output = await run(c.program, { data: runData })
       const channel = container.channel ?? data.message?.channel_id
