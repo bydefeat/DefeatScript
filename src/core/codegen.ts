@@ -49,12 +49,13 @@ class Codegen {
     const given = call.args ?? []
 
     const argFns: ArgFn[] = []
-    specs.forEach((spec, i) => {
-      if (spec.isRest) {
-        const rest = given.slice(i).map((parts, j) => this.arg(spec, parts, call, i + j))
-        argFns.push((ctx) => evalAll(rest, ctx, 0, new Array(rest.length)))
-      } else argFns.push(this.arg(spec, given[i], call, i))
-    })
+    if (!def.ignoreArgs)
+      specs.forEach((spec, i) => {
+        if (spec.isRest) {
+          const rest = given.slice(i).map((parts, j) => this.arg(spec, parts, call, i + j))
+          argFns.push((ctx) => evalAll(rest, ctx, 0, new Array(rest.length)))
+        } else argFns.push(this.arg(spec, given[i], call, i))
+      })
 
     const { name, span, props, negated, silent } = call
     const source = this.source
@@ -115,9 +116,15 @@ class Codegen {
       const code = this.parts(parts)
       return (ctx) => () => code(ctx)
     }
-    if (spec.kind === "expr") {
+    if (spec.kind === "expr" || spec.kind === "lazyExpr") {
       const code = this.expr(parseExpr(parts, this.source))
-      return (ctx) => then(code(ctx), (v) => (v instanceof Signal ? v : truthy(v)))
+      const evaluate = (ctx: Ctx) => then(code(ctx), (v) => (v instanceof Signal ? v : truthy(v)))
+      return spec.kind === "expr" ? evaluate : (ctx) => () => evaluate(ctx)
+    }
+    const only = parts[0]
+    if (spec.kind === "any" && parts.length === 1 && only?.kind === "text") {
+      const value = canonical(only.value)
+      return () => value
     }
     const code = this.parts(parts)
     const kind = spec.kind
@@ -127,6 +134,15 @@ class Codegen {
   private coerce(kind: Arg["kind"], v: Value, call: Call, index: number): Value {
     if (kind === "any") return v
     if (kind === "string") return stringify(v)
+    if (kind === "array") {
+      if (Array.isArray(v)) return v
+      if (typeof v === "string" && v.startsWith("[")) {
+        try {
+          const parsed: unknown = JSON.parse(v)
+          if (Array.isArray(parsed)) return parsed
+        } catch {}
+      }
+    }
     if (kind === "number") {
       if (typeof v === "number") return v
       const s = stringify(v)
@@ -180,6 +196,13 @@ function literal(text: string): Value {
   if (text === "null") return null
   const n = Number(text)
   return text.trim() !== "" && !Number.isNaN(n) ? n : text
+}
+
+function canonical(text: string): Value {
+  if (text === "true") return true
+  if (text === "false") return false
+  const n = Number(text)
+  return text !== "" && String(n) === text ? n : text
 }
 
 function compare(op: string, a: Value, b: Value): boolean {

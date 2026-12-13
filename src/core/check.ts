@@ -23,6 +23,7 @@ export function check(ast: Part[], registry: Registry, source: string, options: 
       given.forEach(visit)
       return
     }
+    if (def.ignoreArgs) return
     if (def.tier === "unsafe" && !options.allowUnsafe) {
       report(`${c.name} is unsafe and disabled (enable allowUnsafe to use it)`, c)
     }
@@ -39,7 +40,7 @@ export function check(ast: Part[], registry: Registry, source: string, options: 
 
     given.forEach((parts, i) => {
       const spec = specs[Math.min(i, specs.length - 1)]
-      if (spec?.kind === "expr") {
+      if (spec?.kind === "expr" || spec?.kind === "lazyExpr") {
         try {
           parseExpr(parts, source)
         } catch (e) {

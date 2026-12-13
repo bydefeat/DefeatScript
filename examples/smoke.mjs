@@ -1,16 +1,14 @@
 import assert from "node:assert/strict"
 import * as main from "@bydefeat/defeatscript"
-import { arg, compile, defineFunction, Registry, run } from "@bydefeat/defeatscript/core"
+import { compile, Registry, run, stdlib } from "@bydefeat/defeatscript/core"
 
-const registry = new Registry(
-  defineFunction({ name: "$sum", args: [arg.number().rest()], run: (_ctx, nums) => nums.reduce((a, b) => a + b, 0) }),
-  defineFunction({
-    name: "$if",
-    args: [arg.expr(), arg.lazy(), arg.lazy().optional()],
-    run: (_ctx, c, yes, no) => (c ? yes() : (no?.() ?? "")),
-  }),
-)
+const registry = new Registry(...stdlib)
+const exec = (source) => run(compile(source, registry))
 
-assert.equal(run(compile("$if[$sum[1;2] == 3;ok;bad]", registry)), "ok")
+assert.equal(exec("$if[$sum[1;2] == 3;ok;bad]"), "ok")
+assert.equal(exec("$arraySort[$array[3;1;2]] $toTitleCase[xin chào]"), "[1,2,3] Xin Chào")
+assert.equal(exec('$jsonGet[{"a":[1,2]};a.1]'), "2")
+assert.equal(await exec("$sha256[abc]"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+assert.equal(await exec("$wait[5ms]$base64Decode[eGluIGNow6Bv]"), "xin chào")
 assert.equal(main.Registry, Registry)
 console.log("smoke ok")

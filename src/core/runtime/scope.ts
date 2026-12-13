@@ -16,6 +16,16 @@ export class Scope {
     return undefined
   }
 
+  has(name: string): boolean {
+    for (let s: Scope | undefined = this; s; s = s.parent) if (s.vars.has(name)) return true
+    return false
+  }
+
+  delete(name: string): boolean {
+    for (let s: Scope | undefined = this; s; s = s.parent) if (s.vars.delete(name)) return true
+    return false
+  }
+
   set(name: string, value: Value): void {
     for (let s: Scope | undefined = this; s; s = s.parent) {
       if (s.vars.has(name)) {

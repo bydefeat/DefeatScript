@@ -47,6 +47,12 @@ describe("parse", () => {
     expect(show(parse("a;b]c[d"))).toBe('"a;b]c[d"')
   })
 
+  test("balanced brackets inside an argument are text", () => {
+    expect(show(parse('$a[{"x":[1,2]};[link](url)]'))).toBe('$a("{\\"x\\":[1,2]}"; "[link](url)")')
+    expect(show(parse("$a[[x;y]]"))).toBe('$a("[x;y]")')
+    expect(() => parse("$a[[x]")).toThrow("Unclosed [")
+  })
+
   test("$ not followed by a name stays text", () => {
     expect(show(parse("cost $5 or $"))).toBe('"cost $5 or $"')
   })

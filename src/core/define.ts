@@ -1,18 +1,21 @@
-import type { Ctx, MaybePromise, Result } from "@/core/runtime/run"
+import type { Ctx, MaybePromise, Result, Signal } from "@/core/runtime/run"
 import type { Value } from "@/core/runtime/value"
 import { DefeatError } from "@/core/syntax/ast"
 
-export type ArgKind = "string" | "number" | "bool" | "any" | "expr" | "lazy"
+export type ArgKind = "string" | "number" | "bool" | "any" | "array" | "expr" | "lazy" | "lazyExpr"
 
 export type Lazy = () => MaybePromise<Result>
+export type LazyExpr = () => MaybePromise<boolean | Signal>
 
 interface KindType {
   string: string
   number: number
   bool: boolean
   any: Value
+  array: readonly Value[]
   expr: boolean
   lazy: Lazy
+  lazyExpr: LazyExpr
 }
 
 export class Arg<K extends ArgKind = ArgKind, O extends boolean = boolean, R extends boolean = boolean> {
@@ -42,8 +45,10 @@ export const arg = {
   number: () => make("number"),
   bool: () => make("bool"),
   any: () => make("any"),
+  array: () => make("array"),
   expr: () => make("expr"),
   lazy: () => make("lazy"),
+  lazyExpr: () => make("lazyExpr"),
 }
 
 type ArgValue<A> =
@@ -63,6 +68,7 @@ export interface FunctionSpec<A extends readonly Arg[]> {
   name: string
   description?: string
   tier?: Tier
+  ignoreArgs?: boolean
   args?: A
   run(ctx: Ctx, ...args: ArgValues<A>): MaybePromise<Result | undefined | void>
 }
@@ -71,6 +77,7 @@ export interface FunctionDef {
   name: string
   description?: string
   tier?: Tier
+  ignoreArgs?: boolean
   args?: readonly Arg[]
   run(ctx: Ctx, ...args: unknown[]): MaybePromise<Result | undefined | void>
 }

@@ -28,6 +28,7 @@ export {
 } from "@/core/runtime/run"
 export { Scope } from "@/core/runtime/scope"
 export { looseEquals, stringify, truthy, type Value } from "@/core/runtime/value"
+export { stdlib } from "@/core/stdlib"
 export type { BinaryOp, Call, Expr, Part, Span, Text } from "@/core/syntax/ast"
 export { DefeatError, locate } from "@/core/syntax/ast"
 export { parse, parseExpr } from "@/core/syntax/parser"

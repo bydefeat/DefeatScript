@@ -29,6 +29,7 @@ class Parser {
   parts(inArg: boolean, open?: Span): Part[] {
     const src = this.src
     const out: Part[] = []
+    let depth = 0
     let buf = ""
     let bufStart = 0
     const flush = () => {
@@ -44,10 +45,12 @@ class Parser {
         this.i += 2
         continue
       }
-      if (inArg && (c === SEMI || c === RBRACK)) {
+      if (inArg && depth === 0 && (c === SEMI || c === RBRACK)) {
         flush()
         return out
       }
+      if (inArg && c === LBRACK) depth++
+      else if (inArg && c === RBRACK) depth--
       if (c === DOLLAR && this.callStarts()) {
         flush()
         out.push(this.call())
