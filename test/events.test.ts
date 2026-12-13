@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { defineFunction } from "@/core"
 import { discord as data } from "@/discord/data"
-import { start, waitFor } from "@/test/harness"
+import { reply, start, waitFor } from "@/test/harness"
 
 const seen: { type: string; event: unknown; old: unknown }[] = []
 const record = defineFunction({
@@ -104,5 +104,21 @@ describe("lifecycle events", () => {
     const message = () => seen.find((s) => s.type === "error")?.event as { message: string } | undefined
     await waitFor(() => message() !== undefined)
     expect(String(message()?.message)).toContain("Invalid JSON")
+  })
+})
+
+describe("extensions", () => {
+  test("register functions, run setup and receive raw dispatches", async () => {
+    const raw: string[] = []
+    const extension = {
+      name: "probe",
+      functions: [defineFunction({ name: "$probe", args: [], run: () => "probed" })],
+      setup: (client: { listeners: Set<(e: string) => void> }) => {
+        client.listeners.add((e) => raw.push(e))
+      },
+    }
+    const { discord } = await start([{ name: "p", code: "$probe" }], { extensions: [extension] } as never)
+    expect((await reply(discord, "!p"))?.content).toBe("probed")
+    expect(raw).toContain("READY")
   })
 })

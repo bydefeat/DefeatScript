@@ -1,5 +1,11 @@
 export { Cache } from "@/discord/cache"
-export { type ClientOptions, DefeatClient } from "@/discord/client"
+export {
+  type ClientOptions,
+  DefeatClient,
+  type DispatchListener,
+  defineExtension,
+  type Extension,
+} from "@/discord/client"
 export { loadCommands } from "@/discord/commands/loader"
 export type { Command } from "@/discord/commands/prefix"
 export { Container, type FileUpload } from "@/discord/container"

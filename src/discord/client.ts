@@ -19,6 +19,16 @@ import { builtinModules } from "@/discord/modules"
 import { Rest } from "@/discord/rest"
 import { memoryStore, type Store } from "@/store"
 
+export interface Extension {
+  name: string
+  functions?: (FunctionDef | Module)[]
+  setup?: (client: DefeatClient) => void | Promise<void>
+}
+
+export const defineExtension = (extension: Extension): Extension => extension
+
+export type DispatchListener = (event: string, data: unknown, shard: number) => void
+
 export interface ClientOptions {
   token: string
   prefixes?: string[]
@@ -30,6 +40,7 @@ export interface ClientOptions {
   api?: string
   reconnectDelay?: number
   store?: Store
+  extensions?: Extension[]
   applicationCommands?: string
   onError?: (error: unknown) => void
 }
@@ -40,6 +51,7 @@ export class DefeatClient {
   readonly store: Store
   readonly cache = new Cache()
   readonly commands: CompiledCommand[] = []
+  readonly listeners = new Set<DispatchListener>()
   user?: APIUser
   readyAt?: number
   readonly options: ClientOptions
@@ -47,7 +59,13 @@ export class DefeatClient {
 
   constructor(options: ClientOptions) {
     this.options = options
-    this.registry = new Registry(...stdlib, ...builtinModules, ...(options.functions ?? []))
+    const extensions = options.extensions ?? []
+    this.registry = new Registry(
+      ...stdlib,
+      ...builtinModules,
+      ...extensions.flatMap((e) => e.functions ?? []),
+      ...(options.functions ?? []),
+    )
     this.rest = new Rest(options.token, options.api)
     this.store = options.store ?? memoryStore()
     if (Array.isArray(options.commands)) this.addCommands(...options.commands)
@@ -76,6 +94,7 @@ export class DefeatClient {
   }
 
   async login(): Promise<void> {
+    for (const e of this.options.extensions ?? []) await e.setup?.(this)
     if (typeof this.options.commands === "string") this.addCommands(...(await loadCommands(this.options.commands)))
     const { url } = await this.rest.request<{ url: string }>("GET", "/gateway/bot")
     return new Promise<void>((resolve, reject) => {
@@ -151,6 +170,7 @@ export class DefeatClient {
   }
 
   private dispatch(event: string, data: unknown): void {
+    for (const listener of this.listeners) listener(event, data, 0)
     const old = this.cache.previous(event, data)
     const { derived, suppress } = this.cache.derive(event, data)
     this.cache.update(event, data)
