@@ -16,9 +16,9 @@ import { type EventName, eventByDispatch, events, Intents } from "@/discord/even
 import { Gateway } from "@/discord/gateway"
 import { handleInteraction, notify, syncCommands } from "@/discord/interactions"
 import { builtinModules } from "@/discord/modules"
-import { trackInvites } from "@/discord/modules/invite"
 import { Rest } from "@/discord/rest"
 import { startSchedules } from "@/discord/schedule"
+import { trackInvites } from "@/discord/shared/invite"
 import { snowflakeTime } from "@/discord/views"
 import { memoryStore, type Store } from "@/store"
 

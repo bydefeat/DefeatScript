@@ -6,6 +6,19 @@ import type { DefeatClient } from "@/discord/client"
 import { Container } from "@/discord/container"
 import { contextChannel, discord } from "@/discord/data"
 import {
+  count,
+  findMessage,
+  flagNames,
+  list,
+  loadFile,
+  type Message,
+  messageTarget,
+  nameOf,
+  ok,
+  reactionKey,
+  sameEmoji,
+} from "@/discord/shared/message"
+import {
   AttachmentFlags,
   componentProps,
   embedProps,
@@ -18,20 +31,7 @@ import {
   stickerURL,
   type Theme,
   themeProps,
-} from "@/discord/modules/message/props"
-import {
-  count,
-  findMessage,
-  flagNames,
-  list,
-  loadFile,
-  type Message,
-  messageTarget,
-  nameOf,
-  ok,
-  reactionKey,
-  sameEmoji,
-} from "@/discord/modules/message/util"
+} from "@/discord/shared/message-props"
 import { plain, snowflakeTime } from "@/discord/views"
 
 const opt = () => arg.string().optional()

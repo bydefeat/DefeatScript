@@ -15,7 +15,7 @@ import {
   parseEmoji,
   resetContainer,
   type Tag,
-} from "@/discord/modules/channel/util"
+} from "@/discord/shared/channel"
 import { plain, snowflakeTime } from "@/discord/views"
 
 const perms = enumOf("PermissionFlagsBits")

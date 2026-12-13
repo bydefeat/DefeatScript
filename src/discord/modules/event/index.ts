@@ -1,7 +1,7 @@
 import type { APIGuildScheduledEvent } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction, defineModule } from "@/core"
 import { contextGuild, discord } from "@/discord/data"
-import { image, indexOf, ok, parseDate, pick, request, ScheduledEventProps, values } from "@/discord/modules/guild/util"
+import { image, indexOf, ok, parseDate, pick, request, ScheduledEventProps, values } from "@/discord/shared/guild"
 
 type Draft = { channel_id?: string; entity_metadata?: { location: string } }
 

@@ -1,7 +1,7 @@
 import type { APIEmoji } from "discord-api-types/v10"
 import { type Ctx, defineFunction, defineModule, then } from "@/core"
 import { discord } from "@/discord/data"
-import { emojiText, eventField, findMessage } from "@/discord/modules/message/util"
+import { emojiText, eventField, findMessage } from "@/discord/shared/message"
 
 const emoji = (ctx: Ctx) => eventField(ctx, "emoji") as APIEmoji | undefined
 const field = (name: string, get: (ctx: Ctx) => string | number | null | undefined) =>

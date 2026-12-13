@@ -24,7 +24,7 @@ import {
   PERMS,
   presence,
   voice,
-} from "@/discord/modules/member/shared"
+} from "@/discord/shared/member"
 
 const target = (ctx: Ctx, fn: string, guild?: string, user?: string) =>
   `/guilds/${contextGuild(ctx, fn, guild)}/members/${contextUser(ctx, fn, user)}`

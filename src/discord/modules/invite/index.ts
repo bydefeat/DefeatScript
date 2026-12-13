@@ -1,27 +1,7 @@
-import type { APIInvite } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction, defineModule } from "@/core"
-import type { DefeatClient } from "@/discord/client"
 import { contextGuild, contextUser, discord } from "@/discord/data"
-import { fetchInvite, InviteProps, ok, pick, request, values } from "@/discord/modules/guild/util"
-
-type Inviter = { code: string; inviter?: string }
-const uses = new WeakMap<DefeatClient, Map<string, Map<string, number>>>()
-const inviters = new WeakMap<DefeatClient, Map<string, Inviter>>()
-
-export const trackInvites = async (ctx: Ctx, guild: string, user?: string) => {
-  const { client } = discord(ctx)
-  const invites = await request<(APIInvite & { uses: number })[]>(ctx, "GET", `/guilds/${guild}/invites`)
-  const all = uses.get(client) ?? new Map<string, Map<string, number>>()
-  uses.set(client, all)
-  const before = all.get(guild)
-  all.set(guild, new Map(invites.map((i) => [i.code, i.uses])))
-  if (!before || !user) return
-  const used = invites.find((i) => i.uses > (before.get(i.code) ?? 0))
-  if (!used) return
-  const known = inviters.get(client) ?? new Map<string, Inviter>()
-  inviters.set(client, known)
-  known.set(`${guild}:${user}`, { code: used.code, inviter: used.inviter?.id })
-}
+import { fetchInvite, InviteProps, ok, pick, request, values } from "@/discord/shared/guild"
+import { inviters, trackInvites } from "@/discord/shared/invite"
 
 const inviter = async (ctx: Ctx, fn: string, guild?: string, user?: string) => {
   const g = contextGuild(ctx, fn, guild)

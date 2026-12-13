@@ -29,7 +29,7 @@ import {
   ScheduledEventProps,
   time,
   values,
-} from "@/discord/modules/guild/util"
+} from "@/discord/shared/guild"
 import { CDN, plain, snowflakeTime } from "@/discord/views"
 
 const ID = /^\d{16,20}$/

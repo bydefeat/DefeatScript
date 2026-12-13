@@ -17,8 +17,8 @@ import {
   waitEvent,
   webhook,
 } from "@/discord/interactions"
-import { loaded, loadGuild, type Member, memberProps } from "@/discord/modules/member/shared"
-import { embedProps, messageProps } from "@/discord/modules/message/props"
+import { loaded, loadGuild, type Member, memberProps } from "@/discord/shared/member"
+import { embedProps, messageProps } from "@/discord/shared/message-props"
 import { plain } from "@/discord/views"
 
 const is = (name: string, test: (i: Interaction) => boolean) =>

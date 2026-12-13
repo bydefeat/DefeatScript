@@ -1,7 +1,7 @@
 import type { APIEntitlement } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction, defineModule } from "@/core"
 import { discord } from "@/discord/data"
-import { entitlement, readProp } from "@/discord/modules/state"
+import { entitlement, readProp } from "@/discord/shared/state"
 
 const owned = (ctx: Ctx) =>
   (discord(ctx).interaction as { entitlements?: APIEntitlement[] } | undefined)?.entitlements ?? []

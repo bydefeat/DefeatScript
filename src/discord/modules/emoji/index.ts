@@ -2,16 +2,7 @@ import type { APIEmoji } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule, type MaybePromise, then, type Value } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import { auditReason, contextGuild, discord } from "@/discord/data"
-import {
-  count,
-  dataURI,
-  emojiText,
-  eventField,
-  list,
-  messageTarget,
-  ok,
-  reactionKey,
-} from "@/discord/modules/message/util"
+import { count, dataURI, emojiText, eventField, list, messageTarget, ok, reactionKey } from "@/discord/shared/message"
 import { CDN, plain, snowflakeTime } from "@/discord/views"
 
 type Emoji = APIEmoji & { guild_id?: string }

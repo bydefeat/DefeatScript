@@ -13,7 +13,7 @@ import {
   triggerName,
   triggerValue,
   values,
-} from "@/discord/modules/guild/util"
+} from "@/discord/shared/guild"
 
 type Draft = {
   trigger_metadata?: Record<string, unknown>

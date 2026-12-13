@@ -1,16 +1,7 @@
 import type { APIMessage, APIWebhook } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
 import { contextChannel, discord } from "@/discord/data"
-import {
-  enumOf,
-  isId,
-  maybe,
-  ok,
-  resetContainer,
-  toDataURI,
-  webhookProp,
-  webhookURL,
-} from "@/discord/modules/channel/util"
+import { enumOf, isId, maybe, ok, resetContainer, toDataURI, webhookProp, webhookURL } from "@/discord/shared/channel"
 import { plain } from "@/discord/views"
 
 const fetchWebhook = (ctx: Ctx, id: string) => discord(ctx).client.rest.request<APIWebhook>("GET", `/webhooks/${id}`)

@@ -1,7 +1,7 @@
 import type { APIAuditLog, APIAuditLogEntry } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction, defineModule } from "@/core"
 import { contextGuild } from "@/discord/data"
-import { type Props, pick, request, values } from "@/discord/modules/guild/util"
+import { type Props, pick, request, values } from "@/discord/shared/guild"
 import { snowflakeTime } from "@/discord/views"
 
 const ACTIONS = [

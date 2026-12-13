@@ -1,49 +1,10 @@
-import { type APIChannel, type APIMessage, type APIUser, UserFlags } from "discord-api-types/v10"
-import { arg, type Ctx, defineFunction, defineModule } from "@/core"
-import type { DefeatClient } from "@/discord/client"
+import { type APIMessage, UserFlags } from "discord-api-types/v10"
+import { arg, defineFunction, defineModule } from "@/core"
 import { contextChannel, contextUser, discord } from "@/discord/data"
-import { cdn, defaultAvatar, flagNames, hex, ID, join, type Out, ok, userAvatar } from "@/discord/modules/member/shared"
 import { DiscordAPIError } from "@/discord/rest"
+import { cdn, defaultAvatar, flagNames, hex, ID, join, type Out, ok, userAvatar } from "@/discord/shared/member"
+import { dmChannel, flags, getter, image, knownUsers, loadUser, type User } from "@/discord/shared/user"
 import { snowflakeTime } from "@/discord/views"
-
-type User = APIUser & {
-  primary_guild?: { identity_guild_id?: string; identity_enabled?: boolean; tag?: string; badge?: string }
-}
-
-export const knownUsers = (client: DefeatClient) => {
-  const users = new Map<string, APIUser>()
-  for (const g of client.cache.guilds.values())
-    for (const m of (g as { members?: { user?: APIUser }[] }).members ?? []) if (m.user) users.set(m.user.id, m.user)
-  for (const [id, u] of client.cache.users) users.set(id, u)
-  return users
-}
-
-const loadUser = async (ctx: Ctx, fn: string, id?: string): Promise<User> => {
-  const { client, message } = discord(ctx)
-  const uid = contextUser(ctx, fn, id)
-  return (uid === message?.author.id ? message.author : await client.fetchUser(uid)) as User
-}
-
-const dmChannel = (ctx: Ctx, user: string) =>
-  discord(ctx).client.rest.request<APIChannel>("POST", "/users/@me/channels", { recipient_id: user })
-
-const getter = (name: string, get: (u: User) => Out) =>
-  defineFunction({
-    name,
-    brackets: false,
-    args: [arg.string()],
-    run: async (ctx, id) => get(await loadUser(ctx, name, id)),
-  })
-
-const image = (name: string, get: (u: User, size?: number, ext?: string) => Out, defaultSize?: number) =>
-  defineFunction({
-    name,
-    brackets: false,
-    args: [arg.string(), arg.number().optional(), arg.string().optional()],
-    run: async (ctx, id, size, ext) => get(await loadUser(ctx, name, id), size || defaultSize, ext),
-  })
-
-const flags = (u: User) => u.public_flags ?? u.flags
 
 export default defineModule({
   name: "user",

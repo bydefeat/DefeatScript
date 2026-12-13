@@ -1,6 +1,6 @@
 import { arg, type Ctx, DefeatError, defineFunction, defineModule, type Value } from "@/core"
 import { auditReason, contextGuild, discord } from "@/discord/data"
-import { emojiText, enumOf, ok, parseEmoji, toDataURI } from "@/discord/modules/channel/util"
+import { emojiText, enumOf, ok, parseEmoji, toDataURI } from "@/discord/shared/channel"
 import { CDN, plain, snowflakeTime } from "@/discord/views"
 
 interface Sound {

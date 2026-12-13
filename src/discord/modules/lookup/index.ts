@@ -11,9 +11,9 @@ import {
   loadGuild,
   type Member,
   memberProps,
-} from "@/discord/modules/member/shared"
-import { roleProps } from "@/discord/modules/role"
-import { knownUsers } from "@/discord/modules/user"
+} from "@/discord/shared/member"
+import { roleProps } from "@/discord/shared/role"
+import { knownUsers } from "@/discord/shared/user"
 import { snowflakeTime } from "@/discord/views"
 
 type Channel = APIChannel & Record<string, unknown> & { guild_id?: string }

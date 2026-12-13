@@ -1,7 +1,7 @@
 import type { AllowedMentionsTypes } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction, defineModule, then } from "@/core"
 import { contextChannel, contextUser, discord } from "@/discord/data"
-import { findMessage, type Message } from "@/discord/modules/message/util"
+import { findMessage, type Message } from "@/discord/shared/message"
 
 type Kind = "users" | "roles" | "everyone"
 const ALL: Kind[] = ["users", "roles", "everyone"]

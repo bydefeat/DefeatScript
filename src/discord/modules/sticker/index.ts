@@ -1,8 +1,8 @@
 import type { APISticker } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule, type MaybePromise, then, type Value } from "@/core"
 import { discord } from "@/discord/data"
-import { stickerURL } from "@/discord/modules/message/props"
-import { count, loadFile, nameOf, ok } from "@/discord/modules/message/util"
+import { count, loadFile, nameOf, ok } from "@/discord/shared/message"
+import { stickerURL } from "@/discord/shared/message-props"
 import { plain, snowflakeTime } from "@/discord/views"
 
 const FORMAT: Record<string, number> = { PNG: 1, APNG: 2, Lottie: 3, GIF: 4 }

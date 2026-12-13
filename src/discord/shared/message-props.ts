@@ -1,6 +1,6 @@
 import type { APIEmbed, APIMessage } from "discord-api-types/v10"
 import type { Value } from "@/core"
-import { emojiText, flagNames, list, nameOf } from "@/discord/modules/message/util"
+import { emojiText, flagNames, list, nameOf } from "@/discord/shared/message"
 import { CDN, plain } from "@/discord/views"
 
 export const MessageType: Record<string, number> = {
