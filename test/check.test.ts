@@ -93,3 +93,10 @@ test("DefeatError keeps the reason apart from the location and the registry know
   expect(errors[0]?.message).toContain("(at 2:1)")
   expect(full.moduleOf("$sum")).toBe("math")
 })
+
+test("snowflake literals in conditions keep every digit", () => {
+  const exec = (code: string) => run(compile(code, new Registry(...stdlib)))
+  expect(exec("$let[c;1440932641451933706]$if[$get[c]==1440932641451933706;y;n]")).toBe("y")
+  expect(exec("$let[c;1440932641451933706]$if[$get[c]==1440932641451933707;y;n]")).toBe("n")
+  expect(exec("$if[10==10.0;y;n] $if[2>1;y;n]")).toBe("y y")
+})

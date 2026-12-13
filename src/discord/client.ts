@@ -261,7 +261,14 @@ export class DefeatClient {
     if (userIDs && !userIDs.includes(message.author.id)) return
     const guild = (message as { guild_id?: string }).guild_id
     if (guildIDs && !(guild && guildIDs.includes(guild))) return
-    then(this.resolvePrefixes(message), (prefixes) => this.route(message, prefixes.filter(Boolean), edited))
+    try {
+      const routed = then(this.resolvePrefixes(message), (prefixes) =>
+        this.route(message, prefixes.filter(Boolean), edited),
+      )
+      if (routed instanceof Promise) routed.catch((e) => this.report(e))
+    } catch (e) {
+      this.report(e)
+    }
   }
 
   private route(message: APIMessage, prefixes: string[], edited: boolean): void {

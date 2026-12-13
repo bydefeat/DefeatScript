@@ -213,7 +213,8 @@ function literal(text: string): Value {
   if (text === "false") return false
   if (text === "null") return null
   const n = Number(text)
-  return text.trim() !== "" && !Number.isNaN(n) ? n : text
+  if (text.trim() === "" || Number.isNaN(n) || (Number.isInteger(n) && !Number.isSafeInteger(n))) return text
+  return n
 }
 
 function canonical(text: string): Value {

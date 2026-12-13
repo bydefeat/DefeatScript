@@ -99,3 +99,13 @@ test("invite tracking records who invited a new member", async () => {
   discord.dispatch("GUILD_MEMBER_ADD", { guild_id: "400", user: { id: "300" } })
   await waitFor(() => posts(discord).some((p) => (p.body as { content: string }).content === "77"))
 })
+
+test("errors in prefix code are reported", async () => {
+  const errors: unknown[] = []
+  const { discord } = await start([{ name: "x", code: "x" }], {
+    prefixes: ["$sum[$message;1]"],
+    onError: (e) => errors.push(e),
+  })
+  discord.message("hello")
+  await waitFor(() => errors.length === 1)
+})
