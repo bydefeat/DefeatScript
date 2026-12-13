@@ -42,7 +42,7 @@ describe("gateway", () => {
 
   test("heartbeats and measures ping", async () => {
     const { client } = await start([])
-    await waitFor(() => client.ping >= 0)
+    await waitFor(() => client.ping >= 0, 200)
   })
 
   test("resumes the session when asked to reconnect", async () => {

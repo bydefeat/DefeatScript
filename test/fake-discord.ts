@@ -36,7 +36,7 @@ export function fakeDiscord() {
     websocket: {
       open(ws) {
         sockets.push(ws)
-        ws.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 40 } }))
+        ws.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 60_000 } }))
       },
       message(ws, raw) {
         const payload = JSON.parse(String(raw)) as { op: number; d: unknown }

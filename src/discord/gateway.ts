@@ -90,6 +90,7 @@ export class Gateway {
         if (payload.t === "READY") {
           this.sessionId = payload.d.session_id
           this.resumeUrl = payload.d.resume_gateway_url
+          this.beat()
         }
         this.options.onDispatch(payload.t, payload.d)
         return
