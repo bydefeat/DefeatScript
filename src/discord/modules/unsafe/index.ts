@@ -74,7 +74,7 @@ export default defineModule({
       args: [arg.string(), arg.bool().optional()],
       run: (ctx, code) => {
         const { client } = discord(ctx)
-        return compile(code, client.registry, { allowUnsafe: client.options.allowUnsafe }).code(ctx)
+        return compile(code, client.registry).code(ctx)
       },
     }),
     defineFunction({

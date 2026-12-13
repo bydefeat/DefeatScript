@@ -20,6 +20,46 @@ const bigFold = (name: string, fn: (a: bigint, b: bigint) => bigint) =>
         .reduce(fn),
   })
 
+const ops: Record<string, [number, (a: number, b: number) => number | boolean]> = {
+  "<": [0, (a, b) => a < b],
+  ">": [0, (a, b) => a > b],
+  "+": [1, (a, b) => a + b],
+  "-": [1, (a, b) => a - b],
+  "*": [2, (a, b) => a * b],
+  "/": [2, (a, b) => a / b],
+  "%": [2, (a, b) => a % b],
+  "**": [3, (a, b) => a ** b],
+}
+
+const arithmetic = (expr: string): number | boolean => {
+  const tokens = expr.match(/\*\*|\d*\.?\d+(?:e[+-]?\d+)?|[-+*/%()<>]|\S/gi) ?? []
+  let i = 0
+  const atom = (): number => {
+    const t = tokens[i++]
+    if (t === "-") return -atom()
+    if (t === "+") return atom()
+    if (t === "(") {
+      const v = binary(0)
+      if (tokens[i++] !== ")") throw new Error("expected )")
+      return Number(v)
+    }
+    if (t === undefined || !/^[\d.]/.test(t)) throw new Error(`unexpected ${t}`)
+    return Number(t)
+  }
+  const binary = (min: number): number | boolean => {
+    let left: number | boolean = atom()
+    for (let op = ops[tokens[i] ?? ""]; op && op[0] >= min; op = ops[tokens[i] ?? ""]) {
+      i++
+      const right = binary(op[0] === 3 ? 3 : op[0] + 1)
+      left = op[1](Number(left), Number(right))
+    }
+    return left
+  }
+  const result = binary(0)
+  if (i !== tokens.length) throw new Error("unexpected input")
+  return result
+}
+
 const unary = (name: string, fn: (n: number) => number) =>
   defineFunction({ name, args: [arg.number()], run: (_ctx, n) => fn(n) })
 
@@ -63,10 +103,8 @@ export default defineModule({
       name: "$math",
       args: [arg.string()],
       run: (_ctx, expr) => {
-        if (/[^0-9%\-+./*\s()<>]/.test(expr)) return
         try {
-          const r: unknown = Function(`"use strict";return (${expr})`)()
-          return typeof r === "number" || typeof r === "boolean" ? r : undefined
+          return arithmetic(expr)
         } catch {
           return
         }

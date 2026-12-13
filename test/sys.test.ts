@@ -73,10 +73,12 @@ test("unsafe functions: eval, function, load contexts", async () => {
     [
       { name: "e", code: "$eval[$sum[1;2]]-$function[a;$return[x];b]" },
       { name: "u", code: "$instanceName,$loadUserContext[301]$instanceName" },
+      { name: "x", code: "$try[$eval[$message];$error]" },
     ],
     { allowUnsafe: true },
   )
   discord.routes.set("GET /users/301", { id: "301", username: "other" })
   expect((await reply(discord, "!e"))?.content).toBe("3-x")
   expect((await reply(discord, "!u"))?.content).toBe("Message,User")
+  expect((await reply(discord, "!x $exec[whoami]"))?.content).toContain("unsafe")
 })

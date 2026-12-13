@@ -99,3 +99,10 @@ describe("condition and formatting", () => {
     )
   })
 })
+
+test("$math evaluates arithmetic without eval", () => {
+  expect(exec("$math[2+3*4] $math[(2+3)*4] $math[2**3**2] $math[-2*-3] $math[7%4] $math[1.5e2/3] $math[3>2]")).toBe(
+    "14 20 512 6 3 50 true",
+  )
+  expect(exec("[$math[1+] $math[alert(1)] $math[(1]]")).toBe("[  ]")
+})
