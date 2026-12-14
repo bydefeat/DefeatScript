@@ -23,11 +23,9 @@ export const findMessage = (ctx: Ctx, fn: string, channel?: string, id?: string)
   return client.rest.request<Message>("GET", `/channels/${c}/messages/${m}`)
 }
 
-export const ok = (p: Promise<unknown>) =>
-  p.then(
-    () => true,
-    () => false,
-  )
+import { ok } from "@/discord/failures"
+
+export { ok }
 
 export const count = async (items: string[], each: (item: string) => Promise<unknown>) => {
   let n = 0

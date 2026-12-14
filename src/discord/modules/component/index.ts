@@ -13,6 +13,7 @@ import {
 } from "@/core"
 import { Container } from "@/discord/container"
 import { contextGuild, discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import { build, type Comp, interactionOf } from "@/discord/interactions"
 import { parseColor } from "@/discord/views"
 
@@ -140,7 +141,7 @@ const saveComps = (ctx: Ctx, channel: string, id: string, components: Comp[]) =>
   discord(ctx)
     .client.rest.request("PATCH", `/channels/${channel}/messages/${id}`, { components })
     .then(() => true)
-    .catch(() => false)
+    .catch(failed(false))
 
 const editMessage = async (ctx: Ctx, channel: string, id: string, change: (comps: Comp[]) => MaybePromise<unknown>) => {
   const comps = await messageComps(ctx, channel, id)

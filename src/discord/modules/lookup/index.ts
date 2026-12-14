@@ -1,6 +1,7 @@
 import { type APIChannel, type APIEmoji, ChannelFlags, ChannelType } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction, defineModule, type Value } from "@/core"
 import { contextChannel, contextGuild, contextUser, discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import {
   emojiText,
   flagNames,
@@ -86,7 +87,7 @@ const searchMembers = (ctx: Ctx, g: string, query: string, limit: number) =>
       "GET",
       `/guilds/${g}/members/search?${new URLSearchParams({ query, limit: String(limit) })}`,
     )
-    .catch(() => undefined)
+    .catch(failed(undefined))
 
 export default defineModule({
   name: "lookup",
@@ -97,7 +98,7 @@ export default defineModule({
       run: async (ctx, query, author) => {
         const { client } = discord(ctx)
         const id = query.replace(/[<>@!]/g, "")
-        if (ID.test(id) && (await client.fetchUser(id).catch(() => undefined))) return id
+        if (ID.test(id) && (await client.fetchUser(id).catch(failed(undefined)))) return id
         const q = query.toLowerCase()
         const found = [...knownUsers(client).values()].find((u) => u.id === id || u.username.toLowerCase() === q)
         return found?.id ?? (author ? contextUser(ctx, "$findUser") : null)
@@ -109,13 +110,7 @@ export default defineModule({
       run: async (ctx, g, query, author) => {
         const guild = contextGuild(ctx, "$findMember", g)
         const id = query.replace(/[\\<>@!]/g, "").trim()
-        if (
-          ID.test(id) &&
-          (await discord(ctx)
-            .client.fetchMember(guild, id)
-            .catch(() => undefined))
-        )
-          return id
+        if (ID.test(id) && (await discord(ctx).client.fetchMember(guild, id).catch(failed(undefined)))) return id
         const found = await searchMembers(ctx, guild, query.toLowerCase(), 1)
         return found?.[0]?.user.id ?? (author ? contextUser(ctx, "$findMember") : null)
       },

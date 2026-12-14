@@ -53,11 +53,9 @@ export const request = <T = unknown>(
   files?: FileUpload[],
 ) => discord(ctx).client.rest.request<T>(method, path, body, auditReason(reason, ctx), files)
 
-export const ok = (p: Promise<unknown>) =>
-  p.then(
-    () => true,
-    () => false,
-  )
+import { ok } from "@/discord/failures"
+
+export { ok }
 
 export const list = (items: unknown[], sep?: string): Value =>
   sep === undefined ? plain(items) : items.map((x) => (x == null ? "" : String(x))).join(sep)

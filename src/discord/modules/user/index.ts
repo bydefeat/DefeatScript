@@ -1,6 +1,7 @@
 import { type APIMessage, UserFlags } from "discord-api-types/v10"
 import { arg, defineFunction, defineModule } from "@/core"
 import { contextChannel, contextUser, discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import { DiscordAPIError } from "@/discord/rest"
 import { cdn, defaultAvatar, flagNames, hex, ID, join, type Out, ok, userAvatar } from "@/discord/shared/member"
 import { dmChannel, flags, getter, image, knownUsers, loadUser, type User } from "@/discord/shared/user"
@@ -20,7 +21,7 @@ export default defineModule({
       name: "$deleteDM",
       args: [arg.string()],
       run: async (ctx, id) => {
-        const channel = await dmChannel(ctx, contextUser(ctx, "$deleteDM", id)).catch(() => undefined)
+        const channel = await dmChannel(ctx, contextUser(ctx, "$deleteDM", id)).catch(failed(undefined))
         return !!channel && ok(discord(ctx).client.rest.request("DELETE", `/channels/${channel.id}`))
       },
     }),

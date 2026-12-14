@@ -1,6 +1,7 @@
 import type { APIAutoModerationRule, GatewayAutoModerationActionExecutionDispatchData } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction, defineModule } from "@/core"
 import { discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import {
   AutomodActionProps,
   AutomodRuleProps,
@@ -104,7 +105,7 @@ export default defineModule({
           `/guilds/${guild}/auto-moderation/rules`,
           body,
           reason,
-        ).catch(() => null)
+        ).catch(failed(null))
         return res?.id ?? null
       },
     }),

@@ -1,6 +1,7 @@
 import type { APIAuditLog, APIAuditLogEntry } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction, defineModule } from "@/core"
 import { contextGuild } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import { type Props, pick, request, values } from "@/discord/shared/guild"
 import { snowflakeTime } from "@/discord/views"
 
@@ -57,7 +58,7 @@ const entries = async (ctx: Ctx, fn: string, guild: string, type: string, user?:
 
 const entry = async (ctx: Ctx, fn: string, guild: string, type: string, user: string | undefined, ...rest: Opt) => {
   const [prop, index, sep] = rest
-  const list = await entries(ctx, fn, guild, type, user).catch(() => null)
+  const list = await entries(ctx, fn, guild, type, user).catch(failed(null))
   return list ? pick(AuditProps, list.at(index ?? 0), prop, sep) : null
 }
 type Opt = [string, number | undefined, string | undefined]
@@ -87,7 +88,7 @@ export default defineModule({
       name: "$fetchAuditLogCount",
       args: [arg.string(), arg.enum(values("AuditLogEvent")), arg.string().optional()],
       run: async (ctx, guild, type, user) =>
-        (await entries(ctx, "$fetchAuditLogCount", guild, type, user).catch(() => null))?.length ?? null,
+        (await entries(ctx, "$fetchAuditLogCount", guild, type, user).catch(failed(null)))?.length ?? null,
     }),
   ],
 })

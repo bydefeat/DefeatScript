@@ -1,5 +1,6 @@
 import { arg, type Ctx, defineFunction, defineModule } from "@/core"
 import { contextGuild, contextUser, discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import { fetchInvite, InviteProps, ok, pick, request, values } from "@/discord/shared/guild"
 import { inviters, trackInvites } from "@/discord/shared/invite"
 
@@ -8,7 +9,7 @@ const inviter = async (ctx: Ctx, fn: string, guild?: string, user?: string) => {
   const u = contextUser(ctx, fn, user)
   const key = `${g}:${u}`
   const known = () => inviters.get(discord(ctx).client)?.get(key)
-  if (!known()) await trackInvites(ctx, g, u).catch(() => undefined)
+  if (!known()) await trackInvites(ctx, g, u).catch(failed(undefined))
   return known()
 }
 
@@ -18,7 +19,7 @@ export default defineModule({
     defineFunction({
       name: "$getInvite",
       args: [arg.string(), arg.enum(values("InviteProperty")).optional()],
-      run: async (ctx, code, prop) => pick(InviteProps, await fetchInvite(ctx, code).catch(() => undefined), prop),
+      run: async (ctx, code, prop) => pick(InviteProps, await fetchInvite(ctx, code).catch(failed(undefined)), prop),
     }),
     defineFunction({
       name: "$inviteExists",

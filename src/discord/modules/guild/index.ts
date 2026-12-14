@@ -9,6 +9,7 @@ import type {
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
 import { parseDuration } from "@/core/stdlib/time"
 import { contextGuild, contextUser, discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import { registerGuildCommands } from "@/discord/interactions"
 import { CHANNEL_TYPES } from "@/discord/shared/channel"
 import {
@@ -117,7 +118,7 @@ const fetched = <T>(
     brackets: false,
     args: [arg.string().optional(), arg.enum(values(property)).optional(), arg.string().optional()],
     run: async (ctx, id, prop, sep) => {
-      const res = await request(ctx, "GET", path(contextGuild(ctx, name, id))).catch(() => null)
+      const res = await request(ctx, "GET", path(contextGuild(ctx, name, id))).catch(failed(null))
       if (res === null) return null
       return pickAll(props, unwrap ? unwrap(res) : (res as T[]), prop, sep)
     },
@@ -338,12 +339,12 @@ export default defineModule({
       "$guildVanityCode",
       async (g, ctx) =>
         g.vanity_url_code ??
-        (await request<{ code: string | null }>(ctx, "GET", `/guilds/${g.id}/vanity-url`).catch(() => null))?.code,
+        (await request<{ code: string | null }>(ctx, "GET", `/guilds/${g.id}/vanity-url`).catch(failed(null)))?.code,
     ),
     getter(
       "$guildVanityUses",
       async (g, ctx) =>
-        (await request<{ uses: number }>(ctx, "GET", `/guilds/${g.id}/vanity-url`).catch(() => null))?.uses,
+        (await request<{ uses: number }>(ctx, "GET", `/guilds/${g.id}/vanity-url`).catch(failed(null)))?.uses,
     ),
     getter("$guildVerificationLevel", (g) => nameAt("GuildVerificationLevel", g.verification_level)),
     getter("$guildLeave", (g, ctx) => ok(request(ctx, "DELETE", `/users/@me/guilds/${g.id}`))),
@@ -428,7 +429,7 @@ export default defineModule({
       args: [arg.string().optional(), arg.string().optional()],
       run: async (ctx, id, user) => {
         const path = `/guilds/${contextGuild(ctx, "$guildBanReason", id)}/bans/${contextUser(ctx, "$guildBanReason", user)}`
-        return (await request<APIBan>(ctx, "GET", path).catch(() => null))?.reason ?? null
+        return (await request<APIBan>(ctx, "GET", path).catch(failed(null)))?.reason ?? null
       },
     }),
     exists("$guildChannelExists", async (g, ctx, id) => (await channels(ctx, g)).some((c) => c.id === id)),
@@ -498,7 +499,7 @@ export default defineModule({
       args: [arg.string().optional(), arg.enum(values("GuildPreviewProperty")).optional(), arg.string().optional()],
       run: async (ctx, id, prop, sep) => {
         const path = `/guilds/${contextGuild(ctx, "$getGuildPreview", id)}/preview`
-        return pick(PreviewProps, await request<APIGuildPreview>(ctx, "GET", path).catch(() => undefined), prop, sep)
+        return pick(PreviewProps, await request<APIGuildPreview>(ctx, "GET", path).catch(failed(undefined)), prop, sep)
       },
     }),
     defineFunction({
@@ -508,7 +509,7 @@ export default defineModule({
       run: async (ctx, name, url, code) => {
         const body = { name, icon: (await image(ctx, url)) ?? undefined }
         const path = code ? `/guilds/templates/${code}` : "/guilds"
-        return (await request<{ id: string }>(ctx, "POST", path, body).catch(() => null))?.id ?? null
+        return (await request<{ id: string }>(ctx, "POST", path, body).catch(failed(null)))?.id ?? null
       },
     }),
     defineFunction({
@@ -521,7 +522,7 @@ export default defineModule({
       args: [arg.string(), arg.string(), arg.string().optional()],
       run: async (ctx, id, name, description) => {
         const path = `/guilds/${contextGuild(ctx, "$createGuildTemplate", id)}/templates`
-        return (await request<APITemplate>(ctx, "POST", path, { name, description }).catch(() => null))?.code ?? null
+        return (await request<APITemplate>(ctx, "POST", path, { name, description }).catch(failed(null)))?.code ?? null
       },
     }),
     defineFunction({

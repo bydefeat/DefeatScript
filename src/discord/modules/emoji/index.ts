@@ -2,6 +2,7 @@ import type { APIEmoji } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule, type MaybePromise, then, type Value } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import { auditReason, contextGuild, discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import { count, dataURI, emojiText, eventField, list, messageTarget, ok, reactionKey } from "@/discord/shared/message"
 import { CDN, plain, snowflakeTime } from "@/discord/views"
 
@@ -197,7 +198,7 @@ export default defineModule({
         const { client } = discord(ctx)
         const e = await client.rest
           .request<Emoji>("POST", `/applications/${appId(client)}/emojis`, { name, image: await dataURI(ctx, src) })
-          .catch(() => undefined)
+          .catch(failed(undefined))
         if (e) appCache.get(client)?.push(e)
         return returnId !== false ? (e?.id ?? undefined) : undefined
       },
@@ -212,7 +213,7 @@ export default defineModule({
             image: await dataURI(ctx, src),
             roles: roles.some(Boolean) ? roles.filter(Boolean) : undefined,
           })
-          .catch(() => undefined)
+          .catch(failed(undefined))
         return returnId ? (e?.id ?? undefined) : undefined
       },
     }),

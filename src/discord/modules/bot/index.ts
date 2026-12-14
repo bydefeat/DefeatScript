@@ -13,6 +13,7 @@ import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core
 import type { DefeatClient } from "@/discord/client"
 import { loadCommands } from "@/discord/commands/loader"
 import { contextGuild, contextUser, discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import { syncCommands } from "@/discord/interactions"
 import { image } from "@/discord/shared/guild"
 import { CDN, snowflakeTime } from "@/discord/views"
@@ -135,7 +136,7 @@ export default defineModule({
       run: async (ctx, guild) =>
         (await discord(ctx)
           .client.rest.request<APIApplicationCommand[]>("GET", commandsPath(ctx, guild))
-          .catch(() => null)) as never,
+          .catch(failed(null))) as never,
     }),
     defineFunction({
       name: "$botCount",
@@ -266,7 +267,7 @@ export default defineModule({
     defineFunction({
       name: "$fetchApplication",
       run: async (ctx) => {
-        await fetchApp(discord(ctx).client).catch(() => null)
+        await fetchApp(discord(ctx).client).catch(failed(null))
       },
     }),
     defineFunction({

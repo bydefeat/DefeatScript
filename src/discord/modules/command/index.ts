@@ -1,5 +1,6 @@
 import { arg, defineFunction, defineModule, type Value } from "@/core"
 import { discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import { interactionOf } from "@/discord/interactions"
 
 export default defineModule({
@@ -43,7 +44,9 @@ export default defineModule({
       run: async (ctx) => {
         const { client, message } = discord(ctx)
         if (message)
-          await client.rest.request("DELETE", `/channels/${message.channel_id}/messages/${message.id}`).catch(() => {})
+          await client.rest
+            .request("DELETE", `/channels/${message.channel_id}/messages/${message.id}`)
+            .catch(failed(undefined))
       },
     }),
   ],

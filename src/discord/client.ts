@@ -29,6 +29,7 @@ import { type Command, type CompiledCommand, matchPrefix, splitCommand } from "@
 import { Container } from "@/discord/container"
 import type { DiscordData } from "@/discord/data"
 import { type EventName, eventByDispatch, events, Intents } from "@/discord/events"
+import { withRun } from "@/discord/failures"
 import { Gateway } from "@/discord/gateway"
 import { handleInteraction, notify, syncCommands } from "@/discord/interactions"
 import { builtinModules } from "@/discord/modules"
@@ -247,8 +248,8 @@ export class DefeatClient {
   /** Runs a program for an event the way every script of this client runs: options, and the sandbox tenant. */
   runScript(program: Program, data: Record<string, unknown>): MaybePromise<string | null> {
     const options = this.runOptions(data)
-    if (!this.options.sandbox) return run(program, options)
-    return withTenant({ guild: guildOf(data) }, () => run(program, options))
+    if (!this.options.sandbox) return withRun(() => run(program, options))
+    return withTenant({ guild: guildOf(data) }, () => withRun(() => run(program, options)))
   }
 
   gatewaySend(op: number, d: unknown, shard?: number): void {

@@ -1,6 +1,7 @@
 import type { APISticker } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule, type MaybePromise, then, type Value } from "@/core"
 import { discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import { count, loadFile, nameOf, ok } from "@/discord/shared/message"
 import { stickerURL } from "@/discord/shared/message-props"
 import { plain, snowflakeTime } from "@/discord/views"
@@ -78,7 +79,7 @@ export default defineModule({
         )
         const s = await discord(ctx)
           .client.rest.request<APISticker>("POST", `/guilds/${guild}/stickers`, form)
-          .catch(() => undefined)
+          .catch(failed(undefined))
         return s?.id
       },
     }),

@@ -3,6 +3,7 @@ import { arg, type Ctx, defineFunction, defineModule, type Lazy, Signal, type Va
 import { parseDuration } from "@/core/stdlib/time"
 import { Container } from "@/discord/container"
 import { discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import {
   ack,
   build,
@@ -64,7 +65,7 @@ const appCommand = async (ctx: Ctx, id?: string) => {
       "GET",
       `/applications/${client.user?.id}${guild}/commands/${target}`,
     )
-    .catch(() => undefined)
+    .catch(failed(undefined))
 }
 
 const reply = (name: string, flag: "followUp" | "update" | undefined, withId: boolean) =>
@@ -266,7 +267,7 @@ export default defineModule({
           ack(i).thinking = false
           await discord(ctx)
             .client.rest.request("DELETE", `${webhook(i)}/messages/@original`)
-            .catch(() => {})
+            .catch(failed(undefined))
         })
       },
     }),
@@ -340,7 +341,7 @@ export default defineModule({
         const i = interactionOf(ctx)
         const modal = build(ctx).modal
         if (!i || !canModal(i) || !modal) return
-        await callback(discord(ctx).client, i, 9, modal).catch(() => {})
+        await callback(discord(ctx).client, i, 9, modal).catch(failed(undefined))
         ack(i).replied = true
         discord(ctx).container = new Container()
       },

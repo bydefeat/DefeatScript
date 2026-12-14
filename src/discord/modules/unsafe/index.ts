@@ -4,6 +4,7 @@ import type { APIEmoji, APIMessage, APIRole, APISticker } from "discord-api-type
 import { Routes } from "discord-api-types/v10"
 import { arg, type Ctx, compile, DefeatError, defineFunction, defineModule, Signal, type Value } from "@/core"
 import { discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 
 const instances = new WeakMap<Ctx, string>()
 
@@ -41,7 +42,7 @@ export default defineModule({
         }
         return discord(ctx)
           .client.rest.request<Value>(method.toUpperCase(), path, parseBody(body))
-          .catch(() => undefined)
+          .catch(failed(undefined))
       },
     }),
     defineFunction({

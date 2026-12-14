@@ -10,6 +10,7 @@ import {
   discord,
   outputChannel,
 } from "@/discord/data"
+import { clearFailure, lastFailure } from "@/discord/failures"
 import { cancelSchedule, schedule, scheduled } from "@/discord/schedule"
 import { CDN, memberView, plain, snowflakeTime, userView } from "@/discord/views"
 
@@ -96,6 +97,21 @@ export default defineModule({
       },
     }),
     defineFunction({ name: "$clientID", run: (ctx) => discord(ctx).client.user?.id ?? null }),
+    defineFunction({
+      name: "$lastError",
+      description:
+        "Why the last function that answered false or nothing failed in this run: message (default), status, code or name; empty if none did",
+      brackets: false,
+      args: [arg.enum(["message", "status", "code", "name"]).optional()],
+      run: (_ctx, prop) => {
+        const e = lastFailure()
+        if (e === undefined) return null
+        const error = e as Record<string, unknown> | null
+        const value = error?.[prop ?? "message"] ?? (prop ? null : String(e))
+        return typeof value === "string" || typeof value === "number" ? value : null
+      },
+    }),
+    defineFunction({ name: "$clearLastError", run: () => void clearFailure() }),
     defineFunction({
       name: "$useChannel",
       args: [arg.string()],

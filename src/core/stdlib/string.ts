@@ -1,5 +1,6 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
 import { sized } from "@/core/stdlib/limits"
+import { compileRegex } from "@/core/stdlib/regex"
 
 const ALPHANUMERIC = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 const DISCORD_EPOCH = 1420070400000n
@@ -93,7 +94,7 @@ export default defineModule({
       name: "$replaceRegex",
       args: [arg.string(), arg.string(), arg.string(), arg.string(), arg.number().optional()],
       run: (_ctx, s, pattern, flags, replacement, amount) => {
-        const regex = new RegExp(pattern, flags)
+        const regex = compileRegex(pattern, flags)
         return amount === undefined || amount < 0
           ? s.replace(regex, replacement)
           : s.replace(regex, limited(amount, replacement))

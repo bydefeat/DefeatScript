@@ -2,6 +2,7 @@ import { ActivityType, type APIVoiceState, GuildMemberFlags, PermissionFlagsBits
 import { arg, type Ctx, defineFunction, defineModule } from "@/core"
 import { parseDuration } from "@/core/stdlib/time"
 import { auditReason, contextGuild, contextUser, discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import {
   activityProps,
   emojiText,
@@ -62,7 +63,7 @@ const editRoles = (name: string, edit: (current: string[], given: string[]) => s
       const given = roles.filter((r): r is string => !!r)
       const member = await discord(ctx)
         .client.fetchMember(contextGuild(ctx, name, g), contextUser(ctx, name, u))
-        .catch(() => undefined)
+        .catch(failed(undefined))
       return !!member && patchMember(ctx, name, g, u, { roles: [...new Set(edit(member.roles, given))] })
     },
   })

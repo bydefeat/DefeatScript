@@ -1,4 +1,5 @@
 import type { AllowedMentionsTypes, APIEmbed, RESTPostAPIChannelMessageJSONBody } from "discord-api-types/v10"
+import { checkMessage } from "@/discord/limits"
 
 export interface FileUpload {
   name: string
@@ -45,7 +46,7 @@ export class Container {
   payload(replyTo?: string): (RESTPostAPIChannelMessageJSONBody & Record<string, unknown>) | null {
     if (this.isEmpty()) return null
     const target = this.replyTo ?? (this.reply ? replyTo : undefined)
-    return {
+    const body = {
       ...(this.flags & 32768 ? {} : { content: this.content, embeds: this.liveEmbeds() }),
       components: this.components as RESTPostAPIChannelMessageJSONBody["components"],
       ...(this.flags ? { flags: this.flags } : {}),
@@ -56,5 +57,7 @@ export class Container {
       ...(target ? { message_reference: { message_id: target, fail_if_not_exists: false } } : {}),
       ...this.extra,
     }
+    checkMessage(body)
+    return body
   }
 }

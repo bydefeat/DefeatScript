@@ -13,12 +13,20 @@ const HASH = 35
 const isIdentStart = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95
 const isIdent = (c: number) => isIdentStart(c) || (c >= 48 && c <= 57)
 
+/**
+ * How deeply calls and parentheses may nest. Every later pass (checking, code generation, running) walks
+ * the tree recursively, so an absurdly deep script is refused here with a clear error instead of
+ * overflowing the stack somewhere further on.
+ */
+export const MAX_NESTING = 200
+
 export function parse(source: string): Part[] {
   return new Parser(source).parts(false)
 }
 
 class Parser {
   private i = 0
+  private nesting = 0
 
   private readonly src: string
 
@@ -101,6 +109,8 @@ class Parser {
     let args: Part[][] | null = null
     if (this.code(this.i) === LBRACK) {
       const open = { start, end: this.i + 1 }
+      if (++this.nesting > MAX_NESTING)
+        throw new DefeatError(`Calls are nested more than ${MAX_NESTING} levels deep`, open, this.src)
       this.i++
       args = []
       if (this.code(this.i) === RBRACK) this.i++
@@ -111,6 +121,7 @@ class Parser {
           if (delimiter === RBRACK) break
         }
       }
+      this.nesting--
     }
 
     const props: string[] = []
@@ -138,6 +149,7 @@ const PRECEDENCE: Record<string, number> = {
 export function parseExpr(parts: Part[], source?: string): Expr {
   const tokens = tokenize(parts)
   let k = 0
+  let parens = 0
   const fail = (message: string, t: Token | undefined): never => {
     const last = parts[parts.length - 1]
     throw new DefeatError(message, t?.span ?? (last && { start: last.span.end, end: last.span.end }), source)
@@ -148,11 +160,15 @@ export function parseExpr(parts: Part[], source?: string): Expr {
     if (!t) return fail("Expected a value", t)
     if (t.kind === "operand") return { kind: "operand", parts: t.parts, quoted: t.quoted, span: t.span }
     if (t.op === "!") {
+      if (++parens > MAX_NESTING) return fail(`Negations are nested more than ${MAX_NESTING} levels deep`, t)
       const operand = primary()
+      parens--
       return { kind: "unary", op: "!", operand, span: { start: t.span.start, end: operand.span.end } }
     }
     if (t.op === "(") {
+      if (++parens > MAX_NESTING) return fail(`Parentheses are nested more than ${MAX_NESTING} levels deep`, t)
       const inner = binary(0)
+      parens--
       const close = tokens[k++]
       if (close?.kind !== "op" || close.op !== ")") return fail("Expected )", close)
       return inner

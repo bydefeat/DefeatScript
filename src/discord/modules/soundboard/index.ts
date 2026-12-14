@@ -1,6 +1,7 @@
 import type { APISoundboardSound } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
 import { contextGuild, discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import { enumOf, ok, parseEmoji, toDataURI } from "@/discord/shared/channel"
 import { pick, request, SoundProps } from "@/discord/shared/guild"
 import { plain } from "@/discord/views"
@@ -59,7 +60,7 @@ export default defineModule({
           `/guilds/${contextGuild(ctx, "$createSoundboardSound", guild)}/soundboard-sounds`,
           { name, sound: await toDataURI(ctx, file), volume, ...emojiFields(emoji) },
           reason,
-        ).catch(() => undefined)
+        ).catch(failed(undefined))
         return sound?.sound_id
       },
     }),
