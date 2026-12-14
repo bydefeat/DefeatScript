@@ -1,3 +1,4 @@
+import { VERSION } from "@/core/version"
 import type { FileUpload } from "@/discord/container"
 
 export class DiscordAPIError extends Error {
@@ -266,7 +267,7 @@ export class Rest {
         method,
         headers: {
           Authorization: `Bot ${this.token}`,
-          "User-Agent": "DiscordBot (https://github.com/bydefeat/DefeatScript, 0.0.0)",
+          "User-Agent": `DiscordBot (https://github.com/bydefeat/DefeatScript, ${VERSION})`,
           ...(typeof payload === "string" ? { "Content-Type": "application/json" } : {}),
           ...headers,
         },

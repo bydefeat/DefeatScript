@@ -315,6 +315,7 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 defeat check [dir|files...] [--unsafe] [--json]   # compile every command and report errors with line:column
 defeat migrate <dir|files...> [--write]           # fix function name case and old condition syntax, preview without --write
 defeat docs [--out file]                          # every function, event and enum as JSON
+defeat --version                                  # the installed version
 ```
 
 ## Without Discord

@@ -5,11 +5,13 @@ import process from "node:process"
 import { checkFiles } from "@/cli/check"
 import { docs } from "@/cli/docs"
 import { migrateFiles } from "@/cli/migrate"
+import { VERSION } from "@/core/version"
 
 const USAGE = `Usage:
   defeat check [dir|files...] [--unsafe] [--json]
   defeat migrate <dir|files...> [--write]
-  defeat docs [--out file]`
+  defeat docs [--out file]
+  defeat --version`
 
 const [command, ...argv] = process.argv.slice(2)
 const flags = new Set<string>()
@@ -59,6 +61,8 @@ const main = async () => {
     const changed = results.filter((r) => r.changed).length
     console.log(`${changed} file(s) ${write ? "rewritten" : "would change (use --write)"}, ${problems} problem(s)`)
     if (problems) process.exitCode = 1
+  } else if (command === "--version" || command === "-v" || command === "version") {
+    console.log(VERSION)
   } else if (command === "docs") {
     const json = JSON.stringify(docs(), null, 2)
     if (out) await writeFile(out, `${json}\n`)
