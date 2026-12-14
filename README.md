@@ -208,8 +208,8 @@ new DefeatClient({ token, functions: [shout], commands: [{ name: "hi", code: "$s
 ## Extensions
 
 ```ts
-import { defeatDB } from "@bydefeat/defeatdb"
-import { defeatCanvas } from "@bydefeat/canvas"
+import { defeatDB } from "@bydefeat/defeat.db"
+import { defeatCanvas } from "@bydefeat/defeat.canvas"
 
 new DefeatClient({ token, extensions: [defeatDB({ path: "bot.sqlite" }), defeatCanvas()] })
 ```
