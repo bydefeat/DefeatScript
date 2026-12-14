@@ -1,9 +1,10 @@
 import { arg, defineFunction, defineModule } from "@/core"
 import { discord } from "@/discord/data"
 import type { QuotaKind } from "@/discord/quota"
-import { currentTenant } from "@/discord/sandbox"
+import { currentTenant, tenantKey } from "@/discord/sandbox"
+import { schedulesOf } from "@/discord/schedule"
 
-const KINDS = ["requests", "runs", "storeKeys", "storeBytes"] as const
+const KINDS = ["requests", "runs", "storeKeys", "storeBytes", "schedules", "invalidRequests"] as const
 
 export default defineModule({
   name: "quota",
@@ -13,8 +14,12 @@ export default defineModule({
       args: [arg.enum(KINDS)],
       // outside the sandbox nothing is counted
       run: (ctx, kind) => {
-        const tenant = discord(ctx).client.options.sandbox ? currentTenant() : undefined
-        return tenant ? discord(ctx).client.quotas.used(tenant, kind as QuotaKind) : undefined
+        const { client } = discord(ctx)
+        const tenant = client.options.sandbox ? currentTenant() : undefined
+        if (!tenant) return undefined
+        return kind === "schedules"
+          ? schedulesOf(client, tenantKey(tenant))
+          : client.quotas.used(tenant, kind as QuotaKind)
       },
     }),
     defineFunction({

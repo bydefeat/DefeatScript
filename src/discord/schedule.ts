@@ -1,4 +1,4 @@
-import { compile } from "@/core"
+import { compile, DefeatError } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import { currentTenant, tenantFromKey, tenantKey } from "@/discord/sandbox"
 
@@ -67,10 +67,44 @@ const fire = (client: DefeatClient, id: string, entry: Scheduled) => {
   )
 }
 
+/** Longest code a schedule may keep: it is stored, outside any guild's store quota */
+const MAX_CODE = 100_000
+
+/** How many schedules a sandbox tenant has waiting */
+export const schedulesOf = (client: DefeatClient, tenant: string): number => {
+  let n = 0
+  for (const id of timersOf(client).keys()) if (id.startsWith(`${tenant}/`)) n++
+  return n
+}
+
 export const schedule = async (client: DefeatClient, name: string, entry: Scheduled) => {
   const id = own(name)
+  if (entry.code.length > MAX_CODE) throw new DefeatError(`$schedule: the code is longer than ${MAX_CODE} characters`)
+  const tenant = client.options.sandbox ? currentTenant() : undefined
+  if (tenant) {
+    const limit = client.quotas.limits.schedules
+    // replacing one of its own schedules adds none
+    if (!timersOf(client).has(id) && schedulesOf(client, tenantKey(tenant)) >= limit)
+      throw new DefeatError(`$schedule: this server has ${limit} schedules waiting: the sandbox quota is reached`)
+  }
   compile(entry.code, client.registry, client.compileOptions)
-  await client.baseStore.set(key(id), entry as never)
+  // its place is taken before the store is awaited: schedules made at once all count
+  const map = timersOf(client)
+  const reserved = !map.has(id)
+  if (reserved) map.set(id, undefined as unknown as ReturnType<typeof setTimeout>)
+  try {
+    await client.baseStore.set(key(id), entry as never)
+  } catch (e) {
+    if (reserved && map.get(id) === undefined) map.delete(id)
+    throw e
+  }
+  // the client was destroyed meanwhile: startSchedules arms it on the next login
+  if (timers.get(client) !== map) return
+  // cancelled while it was being stored: the cancel's delete may have gone first
+  if (!map.has(id)) {
+    await client.baseStore.delete(key(id))
+    return
+  }
   arm(client, id, entry)
 }
 
@@ -90,5 +124,8 @@ export const stopSchedules = (client: DefeatClient) => {
 }
 
 export const startSchedules = async (client: DefeatClient) => {
-  for (const [k, v] of await client.baseStore.list("schedule:")) arm(client, k.slice(9), v as unknown as Scheduled)
+  const entries = await client.baseStore.list("schedule:")
+  // destroyed while the store was read: destroy() forgets readyAt
+  if (!client.readyAt) return
+  for (const [k, v] of entries) arm(client, k.slice(9), v as unknown as Scheduled)
 }

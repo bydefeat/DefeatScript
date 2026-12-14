@@ -44,11 +44,33 @@ export const checkGuild = (tenant: Tenant, guild: string): void => {
   if (guild !== tenant.guild) refuse(`Guild ${guild}`, tenant)
 }
 
-const channelGuild = async (client: DefeatClient, id: string): Promise<string | null> => {
+/** Channels a lookup failed for, until when: asking again for each request would only fail again */
+const unknownChannels = new WeakMap<DefeatClient, Map<string, number>>()
+const UNKNOWN_FOR = 60_000
+
+const channelGuild = async (client: DefeatClient, tenant: Tenant, id: string): Promise<string | null> => {
   const cached = client.cache.raw.channels.get(id)
   if (cached) return cached.guild_id ?? null
-  const channel = (await asFramework(() => client.rest.request<APIChannel>("GET", `/channels/${id}`))) as APIChannel & {
-    guild_id?: string
+  const unknown = unknownChannels.get(client) ?? new Map<string, number>()
+  unknownChannels.set(client, unknown)
+  const until = unknown.get(id)
+  if (until !== undefined) {
+    if (until > Date.now()) throw new DefeatError(`Channel ${id} could not be looked up`)
+    unknown.delete(id)
+  }
+  let channel: APIChannel & { guild_id?: string }
+  try {
+    channel = (await asFramework(() => client.rest.request<APIChannel>("GET", `/channels/${id}`))) as typeof channel
+  } catch (e) {
+    const status = (e as { status?: number }).status
+    // missing or out of reach: not worth asking again for a while (a network error is)
+    if (status === 403 || status === 404) {
+      if (unknown.size >= 10_000) unknown.delete(unknown.keys().next().value as string)
+      unknown.set(id, Date.now() + UNKNOWN_FOR)
+    }
+    // a refusal Discord counts against the bot's IP is the asking guild's doing
+    if (status === 401 || status === 403 || status === 429) client.quotas.invalid(tenant)
+    throw e
   }
   client.cache.rememberChannel(channel)
   return channel.guild_id ?? null
@@ -98,7 +120,7 @@ const RULES: Rule[] = [
     /^\/(channels|stage-instances)\/(\d+)(\/.*)?$/,
     async (client, tenant, m, method) => {
       const [route, kind, id, rest = ""] = m as unknown as [string, string, string, string?]
-      const guild = await channelGuild(client, id).catch(() => undefined)
+      const guild = await channelGuild(client, tenant, id).catch(() => undefined)
       if (guild === null && kind === "channels" && dmAllowed(method, rest)) return
       if (guild === undefined || guild === null || guild !== tenant.guild) refuse(`${method} ${route}`, tenant)
     },
@@ -174,7 +196,7 @@ export async function checkRequest(
   for (const g of guilds) checkGuild(tenant, g)
   for (const id of channels) {
     if (id === routeChannel) continue
-    const guild = await channelGuild(client, id).catch(() => undefined)
+    const guild = await channelGuild(client, tenant, id).catch(() => undefined)
     if (guild === undefined || guild === null || guild !== tenant.guild) refuse(`Channel ${id}`, tenant)
   }
 }

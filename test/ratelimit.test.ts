@@ -149,6 +149,9 @@ describe("tenant quotas", () => {
 
   test("stored keys and bytes, with expired keys counted again before refusing", async () => {
     const base = memoryStore()
+    const every = Quotas.recountEvery
+    // every refused write counts again here; the default spaces counts out
+    Quotas.recountEvery = 0
     const q = new Quotas({ storeKeys: 2, storeBytes: 1000 })
     const store = q.limitStore(base, home)
     await store.set("a", 1)
@@ -163,6 +166,7 @@ describe("tenant quotas", () => {
     await store.delete("c")
     expect(q.used(home, "storeKeys")).toBe(1)
     await expect(Promise.resolve().then(() => store.set("big", "y".repeat(2000)))).rejects.toThrow("bytes")
+    Quotas.recountEvery = every
   })
 
   test("a sandboxed client refuses a guild's request past its quota, and scripts can read their use", async () => {

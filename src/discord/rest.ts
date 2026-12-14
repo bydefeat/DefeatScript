@@ -75,7 +75,7 @@ export class Rest {
   private readonly queues = new Map<string, Promise<unknown>>()
   /** When an exhausted bucket opens again, by queue key */
   private readonly buckets = new Map<string, number>()
-  /** Discord's bucket hash of each route seen: routes that share one share a queue */
+  /** Discord's bucket hash of each route seen, most recently used last: routes that share one share a queue */
   private readonly hashes = new Map<string, string>()
   private globalUntil = 0
   private second = { start: 0, count: 0 }
@@ -93,6 +93,11 @@ export class Rest {
   invalidLimit = 9_000
   /** Told of every 429, for logs and metrics */
   onRateLimit?: (info: RateLimitInfo) => void
+  /**
+   * Told of every 401, 403 and 429 that counts towards Discord's IP ban, in the async context of the
+   * request that got it (the sandbox charges it to that request's guild).
+   */
+  onInvalid?: () => void
   /** Told once a 10 minute window reaches half the invalid request limit, and when it hits it */
   onWarning?: (message: string) => void
   /** Checked before every request is queued; a rejection is the request's error (the sandbox uses it). */
@@ -140,7 +145,11 @@ export class Rest {
   /** The queue a request waits in: its bucket's, once Discord named it, else its route's own. */
   private queueKey(route: string, path: string): string {
     const hash = this.hashes.get(route)
-    return hash ? `${hash} ${majorOf(path)}` : route
+    if (!hash) return route
+    // used again: kept, while one-off routes (interaction tokens) are the ones forgotten
+    this.hashes.delete(route)
+    this.hashes.set(route, hash)
+    return `${hash} ${majorOf(path)}`
   }
 
   /** 401, 403 and 429 answers so far in the current 10 minutes */
@@ -149,6 +158,9 @@ export class Rest {
   }
 
   private countInvalid(): void {
+    try {
+      this.onInvalid?.()
+    } catch {}
     const now = Date.now()
     if (now - this.invalid.start >= INVALID_WINDOW) this.invalid = { start: now, count: 0, warned: false }
     const count = ++this.invalid.count
@@ -183,8 +195,16 @@ export class Rest {
     headers?: Record<string, string>,
     files?: FileUpload[],
   ): Promise<T> {
-    const key = this.queueKey(routeKey(method, path), path)
-    const previous = this.queues.get(key) ?? Promise.resolve()
+    const route = routeKey(method, path)
+    const key = this.queueKey(route, path)
+    let previous = this.queues.get(key) ?? Promise.resolve()
+    // requests queued before the hash was known still wait in the route's own queue: the bucket's
+    // queue goes after them, so both never drain the one bucket at once
+    const early = key === route ? undefined : this.queues.get(route)
+    if (early) {
+      const before = previous
+      previous = Promise.allSettled([before, early])
+    }
     const next = previous.then(
       () => this.send<T>(key, method, path, body, headers, files, 0),
       () => this.send<T>(key, method, path, body, headers, files, 0),
@@ -213,8 +233,11 @@ export class Rest {
         `paused: ${this.invalidRequests} refused requests in 10 minutes, close to Discord's IP ban; resuming in ${wait}s`,
       )
     }
-    const waitUntil = Math.max(this.globalUntil, this.buckets.get(key) ?? 0)
+    // the bucket learned since this request was queued, if any, besides the queue it waits in
+    const current = this.queueKey(routeKey(method, path), path)
+    const waitUntil = Math.max(this.globalUntil, this.buckets.get(key) ?? 0, this.buckets.get(current) ?? 0)
     this.buckets.delete(key)
+    this.buckets.delete(current)
     if (waitUntil > Date.now()) await sleep(waitUntil - Date.now())
     await this.globalSlot(path)
 

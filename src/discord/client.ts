@@ -171,13 +171,18 @@ export class DefeatClient {
     this.rest.onWarning = (message) => this.report(new DefeatError(message))
     this.quotas = new Quotas(options.tenantLimits)
     this.baseStore = options.store ?? extensions.find((e) => e.store)?.store ?? memoryStore()
-    if (options.sandbox)
+    if (options.sandbox) {
+      this.rest.onInvalid = () => {
+        const tenant = currentTenant()
+        if (tenant) this.quotas.invalid(tenant)
+      }
       this.rest.guard = (method, path, body) => {
         const tenant = currentTenant()
         if (!tenant) return undefined
         this.quotas.request(tenant)
         return checkRequest(this, tenant, method, path, body)
       }
+    }
     this.prefixes = (options.prefixes ?? []).map((p) =>
       p.includes("$") ? compile(p, this.registry, this.compileOptions) : p,
     )
@@ -340,6 +345,9 @@ export class DefeatClient {
     stopWaiting(this)
     this.lifetime.abort()
     this.lifetime = new AbortController()
+    // login() may be called again: its READY must start schedules and run clientReady again
+    this.readyAt = undefined
+    this.readyRan = false
   }
 
   /** What this client's scripts may reach over the network. */
@@ -371,7 +379,8 @@ export class DefeatClient {
       onError: (e) => this.report(e),
       net: this.netPolicy,
       signal: this.lifetime.signal,
-      timeout: this.options.timeout,
+      // under sandbox one guild's run must not hold the bot for ever: a minute unless set (0 turns it off)
+      timeout: this.options.timeout ?? (this.options.sandbox ? 60_000 : undefined),
     }
   }
 

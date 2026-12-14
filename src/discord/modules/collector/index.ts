@@ -59,6 +59,14 @@ const post = async (client: DefeatClient, channel: string | undefined, container
   await client.rest.request<APIMessage>("POST", `/channels/${target}/messages`, payload, undefined, container.files)
 }
 
+/** Acknowledges a click nothing answered yet, so it never shows as failed. */
+const settle = (client: DefeatClient, i: Interaction) =>
+  serial(i, async () => {
+    if (ack(i).replied || ack(i).deferred) return
+    await callback(client, i, 6)
+    ack(i).deferred = true
+  })
+
 /** Answers a component interaction with what the code built, or acknowledges it so the click never "fails". */
 const answer = async (ctx: Ctx, i: Interaction, output: Result) => {
   const data = discord(ctx)
@@ -67,11 +75,7 @@ const answer = async (ctx: Ctx, i: Interaction, output: Result) => {
     if (text.trim()) data.container.content = text
   }
   await send(ctx)
-  await serial(i, async () => {
-    if (ack(i).replied || ack(i).deferred) return
-    await callback(data.client, i, 6)
-    ack(i).deferred = true
-  })
+  await settle(data.client, i)
 }
 
 interface Kind<T> {
@@ -83,6 +87,13 @@ interface Kind<T> {
   data: (d: T) => Partial<DiscordData>
   /** Sends what the code built for one event */
   deliver: (ctx: Ctx, d: T, output: Result) => Promise<void>
+  /** After the code failed for an event: what still has to be sent (a click's acknowledgement) */
+  failed?: (ctx: Ctx, d: T) => Promise<void>
+  /**
+   * Whether events are handled at once rather than one after another: each click must be answered
+   * within 3 seconds, so one slow click must not hold up the next
+   */
+  concurrent?: boolean
 }
 
 interface Options {
@@ -132,25 +143,37 @@ const collect = <T>(ctx: Ctx, kind: Kind<T>, o: Options, endChannel?: string): s
     ).catch((e) => ctx.onError?.(e))
   }
 
-  const stopListening = listen<T>(client, kind.event, async (d) => {
-    if (d === undefined) return finish()
-    if (finished || !kind.watches(d)) return
+  const handle = async (d: T) => {
     const forked = ctx.fork({ scope, data: runData(kind.data(d)) })
     try {
       if (o.filter && (await o.filter(forked)) !== true) return
-      if (finished) return
+      // the limit may have been reached by another event while this one's filter ran
+      if (finished || (o.max !== undefined && state.count >= o.max)) return
       state.count++
       const last = o.max !== undefined && state.count >= o.max
       // the limit is reached: no event after this one is taken, even while this one still runs
       if (last) stopListening()
       try {
-        await kind.deliver(forked, d, await o.code(forked))
+        let output: Result
+        try {
+          output = await o.code(forked)
+        } catch (e) {
+          await kind.failed?.(forked, d).catch(() => {})
+          throw e
+        }
+        await kind.deliver(forked, d, output)
       } finally {
         if (last) finish("limit")
       }
     } catch (e) {
       ctx.onError?.(e)
     }
+  }
+  const stopListening = listen<T>(client, kind.event, (d) => {
+    if (d === undefined) return finish()
+    if (finished || !kind.watches(d)) return
+    const work = handle(d)
+    return kind.concurrent ? undefined : work
   })
   const timer = setTimeout(() => finish("time"), ms)
   resources.all.add(timer)
@@ -212,6 +235,8 @@ export default defineModule({
               i.type === 3 && i.message?.id === message && client.allowed(userOf(i), i.guild_id ?? undefined),
             data: (i) => ({ interaction: i, event: i, channel: i.channel_id }),
             deliver: (forked, i, out) => answer(forked, i, out),
+            failed: (_, i) => settle(client, i),
+            concurrent: true,
           },
           { filter, code, time, max, end },
           channel,
@@ -282,6 +307,7 @@ export default defineModule({
         const tenant = currentTenant()
         const confined = <R>(fn: () => R): R => (tenant ? withTenant(tenant, fn) : fn())
         const scope = ctx.scope
+        const startedAt = Date.now()
         let shown: unknown[] = []
 
         /** One page, built by its code on a fresh container, with the paginator's row added */
@@ -300,6 +326,8 @@ export default defineModule({
         }
 
         const first = await render(0, {})
+        // $ephemeral before $paginate: the reply is still the command's own, and stays private
+        if (own) first.flags |= data.container.flags & 64
         let sent: APIMessage | undefined
         if (own) {
           buildOf(first).withResponse = true
@@ -322,13 +350,16 @@ export default defineModule({
               first.files,
             )
         }
-        if (pages.length === 1) return
+        // the client was destroyed while the first page was sent: nothing may be left running
+        if (pages.length === 1 || ctx.cancelled) return
 
         const resources = ctx.resources
         let page = 0
         let last: { i: Interaction; at: number } | undefined
         const id = newId("page")
         let finished = false
+        /** The click being handled: the buttons go grey only once it has been answered */
+        let busy: Promise<unknown> = Promise.resolve()
         const finish = (disable = true) => {
           if (finished) return
           finished = true
@@ -337,28 +368,34 @@ export default defineModule({
           resources.all.delete(timer)
           resources.collectors.delete(id)
           if (!disable) return
-          // the buttons go grey: through the last click's token while it is fresh, else as the bot
-          const components = shown.map((row, n) =>
-            n === shown.length - 1 ? navRow(token, page, pages.length, true) : row,
-          )
-          const fresh = last && Date.now() - last.at < 14 * 60_000 ? last.i : undefined
-          const edit = fresh
-            ? client.rest.request("PATCH", `/webhooks/${fresh.application_id}/${fresh.token}/messages/@original`, {
-                components,
-              })
-            : sent
-              ? client.rest.request("PATCH", `/channels/${sent.channel_id}/messages/${sent.id}`, { components })
-              : Promise.resolve()
-          void confined(() => edit).catch(() => {})
+          const grey = () => {
+            const components = shown.map((row, n) =>
+              n === shown.length - 1 ? navRow(token, page, pages.length, true) : row,
+            )
+            // through the last click's token while it is fresh, else the command's own (an ephemeral
+            // reply can only be edited that way), else as the bot
+            const TOKEN_LIFE = 14 * 60_000
+            const through = last && Date.now() - last.at < TOKEN_LIFE ? last.i : undefined
+            const fresh = through ?? (own && Date.now() - startedAt < TOKEN_LIFE ? own : undefined)
+            if (fresh)
+              return client.rest.request(
+                "PATCH",
+                `/webhooks/${fresh.application_id}/${fresh.token}/messages/@original`,
+                { components },
+              )
+            if (sent)
+              return client.rest.request("PATCH", `/channels/${sent.channel_id}/messages/${sent.id}`, { components })
+          }
+          void busy.then(() => confined(grey)).catch(() => {})
         }
-        const stop = listen<Interaction>(client, "INTERACTION_CREATE", async (i) => {
-          if (i === undefined) return finish(false)
-          const custom = i.data?.custom_id ?? ""
-          if (finished || i.type !== 3 || !custom.startsWith(`dspage:${token}:`)) return
+        const turn = async (i: Interaction, custom: string) => {
           try {
             if (owner && userOf(i) !== owner) {
-              await callback(client, i, 4, { content: `Only <@${owner}> can turn these pages.`, flags: 64 })
-              ack(i).replied = true
+              await serial(i, async () => {
+                if (ack(i).replied || ack(i).deferred) return
+                await callback(client, i, 4, { content: `Only <@${owner}> can turn these pages.`, flags: 64 })
+                ack(i).replied = true
+              })
               return
             }
             const move = custom.slice(`dspage:${token}:`.length) as (typeof NAV)[number]
@@ -376,12 +413,33 @@ export default defineModule({
             const built = await render(page, { interaction: i, event: i, channel: i.channel_id })
             const payload = built.payload() ?? { content: "", components: built.components }
             await serial(i, async () => {
+              // something else (an interactionCreate command) answered the click first: its token's
+              // message may be that answer, so the page is edited as the bot
+              if (ack(i).replied || ack(i).deferred) {
+                if (sent)
+                  await client.rest.request(
+                    "PATCH",
+                    `/channels/${sent.channel_id}/messages/${sent.id}`,
+                    payload,
+                    undefined,
+                    built.files,
+                  )
+                return
+              }
               await callback(client, i, 7, payload, built)
               ack(i).replied = true
             })
           } catch (e) {
             ctx.onError?.(e)
           }
+        }
+        const stop = listen<Interaction>(client, "INTERACTION_CREATE", (i) => {
+          if (i === undefined) return finish(false)
+          const custom = i.data?.custom_id ?? ""
+          if (finished || i.type !== 3 || !custom.startsWith(`dspage:${token}:`)) return
+          if (!client.allowed(userOf(i), i.guild_id ?? undefined)) return
+          busy = turn(i, custom)
+          return busy
         })
         const timer = setTimeout(() => finish(), ms)
         resources.all.add(timer)
