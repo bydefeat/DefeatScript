@@ -4,7 +4,7 @@ import { DefeatError } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import type { Command } from "@/discord/commands/prefix"
 import type { Container } from "@/discord/container"
-import { checkGuild, currentTenant } from "@/discord/sandbox"
+import { checkGuild, currentTenant, type Tenant } from "@/discord/sandbox"
 
 export interface DiscordData {
   client: DefeatClient
@@ -17,6 +17,8 @@ export interface DiscordData {
   args: string[]
   extras?: unknown
   channel?: string
+  /** Under sandbox: the guild this run is confined to, when the event does not say (schedules) */
+  tenant?: Tenant
 }
 
 export const discord = (ctx: Ctx): DiscordData => ctx.data as unknown as DiscordData

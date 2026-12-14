@@ -36,7 +36,7 @@ export const checkGuild = (tenant: Tenant, guild: string): void => {
 }
 
 const channelGuild = async (client: DefeatClient, id: string): Promise<string | null> => {
-  const cached = client.cache.channels.get(id) as (APIChannel & { guild_id?: string }) | undefined
+  const cached = client.cache.raw.channels.get(id)
   if (cached) return cached.guild_id ?? null
   const channel = (await asFramework(() => client.rest.request<APIChannel>("GET", `/channels/${id}`))) as APIChannel & {
     guild_id?: string
@@ -47,10 +47,17 @@ const channelGuild = async (client: DefeatClient, id: string): Promise<string | 
 
 const owned = async (tenant: Tenant, path: string, guildOf: () => Promise<string | null | undefined>) => {
   const guild = await guildOf().catch(() => undefined)
-  // null: a DM channel (no guild), allowed for every tenant like $sendDM; undefined: could not be looked up
-  if (guild === null) return
+  // undefined: could not be looked up
   if (guild === undefined || guild !== tenant.guild) refuse(path, tenant)
 }
+
+/**
+ * Every guild's scripts may write to a user in DMs ($sendDM), so a DM channel takes only what that
+ * needs: a message, typing, and a look at the channel. Its history, and the bot's earlier messages
+ * there, stay out of reach of other guilds.
+ */
+const dmAllowed = (method: string, rest: string) =>
+  (method === "POST" && (rest === "/messages" || rest === "/typing")) || (method === "GET" && rest === "")
 
 const READ_ONLY = [
   /^\/users\/(@me|\d+)$/,
@@ -65,16 +72,11 @@ const READ_ONLY = [
   /^\/oauth2\/applications\/@me$/,
 ]
 
-/**
- * Throws unless a sandboxed script may send this Discord request. Requests are allowed by route:
- * the tenant's own guild, its channels and threads, DM channels, interaction and webhook token
- * routes (the token is the permission), and a few reads that belong to no guild. Anything else,
- * such as the bot's own profile, global commands or other guilds, is refused.
- */
-type Rule = [RegExp, (client: DefeatClient, tenant: Tenant, id: string, route: string) => void | Promise<void>]
+type Check = (client: DefeatClient, tenant: Tenant, m: RegExpExecArray, method: string) => void | Promise<void>
+type Rule = [RegExp, Check]
 
 const allow = () => {}
-const ownGuild: Rule[1] = (_client, tenant, id) => checkGuild(tenant, id)
+const ownGuild: Check = (_client, tenant, m) => checkGuild(tenant, m[1] as string)
 
 const RULES: Rule[] = [
   // the token in the route is the permission
@@ -84,34 +86,75 @@ const RULES: Rule[] = [
   [/^\/users\/@me\/guilds\/(\d+)(\/member)?$/, ownGuild],
   [/^\/applications\/[^/]+\/guilds\/(\d+)(\/.*)?$/, ownGuild],
   [
-    /^\/(?:channels|stage-instances)\/(\d+)(\/.*)?$/,
-    (client, tenant, id, route) => owned(tenant, route, () => channelGuild(client, id)),
+    /^\/(channels|stage-instances)\/(\d+)(\/.*)?$/,
+    async (client, tenant, m, method) => {
+      const [route, kind, id, rest = ""] = m as unknown as [string, string, string, string?]
+      const guild = await channelGuild(client, id).catch(() => undefined)
+      if (guild === null && kind === "channels" && dmAllowed(method, rest)) return
+      if (guild === undefined || guild === null || guild !== tenant.guild) refuse(`${method} ${route}`, tenant)
+    },
   ],
   [
     /^\/webhooks\/(\d+)$/,
-    (client, tenant, id, route) =>
-      owned(tenant, route, async () => {
-        const hook = await asFramework(() => client.rest.request<{ guild_id?: string }>("GET", `/webhooks/${id}`))
+    (client, tenant, m) =>
+      owned(tenant, m[0], async () => {
+        const hook = await asFramework(() => client.rest.request<{ guild_id?: string }>("GET", `/webhooks/${m[1]}`))
         return hook.guild_id ?? undefined
       }),
   ],
 ]
 
 /**
- * Throws unless a sandboxed script may send this Discord request. Requests are allowed by route:
- * the tenant's own guild, its channels and threads, DM channels, interaction and webhook token
- * routes (the token is the permission), and a few reads that belong to no guild. Anything else,
- * such as the bot's own profile, global commands or other guilds, is refused.
+ * Channels and guilds a request body points at, besides its route: a voice move or stage's
+ * channel_id, a follow's webhook_channel_id, the message a reply or forward quotes.
  */
-export async function checkRequest(client: DefeatClient, tenant: Tenant, method: string, path: string): Promise<void> {
-  const route = path.split("?")[0] as string
-  if (method === "GET" && READ_ONLY.some((r) => r.test(route))) return
-  if (method === "POST" && (route === "/users/@me/channels" || route === "/stage-instances")) return
-  for (const [pattern, check] of RULES) {
-    const m = pattern.exec(route)
-    if (m) return check(client, tenant, m[1] ?? "", route)
+const bodyTargets = (body: unknown): { channels: string[]; guilds: string[] } => {
+  const b = (body && typeof body === "object" ? body : {}) as {
+    channel_id?: unknown
+    webhook_channel_id?: unknown
+    message_reference?: { channel_id?: unknown; guild_id?: unknown }
   }
-  refuse(`${method} ${route}`, tenant)
+  const str = (...xs: unknown[]) => xs.filter((x): x is string => typeof x === "string" && x !== "")
+  return {
+    channels: str(b.channel_id, b.webhook_channel_id, b.message_reference?.channel_id),
+    guilds: str(b.message_reference?.guild_id),
+  }
+}
+
+/**
+ * Throws unless a sandboxed script may send this Discord request. Requests are allowed by route:
+ * the tenant's own guild, its channels and threads, DM channels (to send only), interaction and
+ * webhook token routes (the token is the permission), and a few reads that belong to no guild.
+ * Channels the body names must be the tenant's too. Anything else, such as the bot's own
+ * profile, global commands or other guilds, is refused.
+ */
+export async function checkRequest(
+  client: DefeatClient,
+  tenant: Tenant,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<void> {
+  const route = path.split("?")[0] as string
+  const tokenRoute = RULES.slice(0, 2).some(([r]) => r.test(route))
+  if (method === "GET" && READ_ONLY.some((r) => r.test(route))) {
+    // a read with no guild of its own
+  } else if (method === "POST" && (route === "/users/@me/channels" || route === "/stage-instances")) {
+    // opening a DM; a stage's channel is checked with the body below
+  } else {
+    const rule = RULES.map(([r, check]) => [r.exec(route), check] as const).find(([m]) => m)
+    if (!rule) refuse(`${method} ${route}`, tenant)
+    else await rule[1](client, tenant, rule[0] as RegExpExecArray, method)
+  }
+  if (tokenRoute) return
+  const { channels, guilds } = bodyTargets(body)
+  const routeChannel = /^\/channels\/(\d+)/.exec(route)?.[1]
+  for (const g of guilds) checkGuild(tenant, g)
+  for (const id of channels) {
+    if (id === routeChannel) continue
+    const guild = await channelGuild(client, id).catch(() => undefined)
+    if (guild === undefined || guild === null || guild !== tenant.guild) refuse(`Channel ${id}`, tenant)
+  }
 }
 
 /** Throws unless a sandboxed script may send this gateway command. */

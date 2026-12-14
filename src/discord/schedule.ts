@@ -23,6 +23,11 @@ const own = (id: string) => {
   return tenant ? `${tenant.guild ?? "dm"}/${id}` : id
 }
 
+const tenantOfId = (id: string) => {
+  const guild = id.slice(0, Math.max(0, id.indexOf("/")))
+  return { guild: guild && guild !== "dm" ? guild : undefined }
+}
+
 const timersOf = (client: DefeatClient) => {
   const map = timers.get(client) ?? new Map<string, ReturnType<typeof setTimeout>>()
   timers.set(client, map)
@@ -59,6 +64,8 @@ const fire = (client: DefeatClient, id: string, entry: Scheduled) => {
       // the name the script gave, without the guild prefix sandbox adds
       extras: client.options.sandbox ? id.slice(id.indexOf("/") + 1) : id,
       event: { channel_id: entry.channel, guild_id: entry.guild, user_id: entry.user },
+      // the guild that scheduled it, from its ID: never the stored entry, which the tenant wrote
+      ...(client.options.sandbox ? { tenant: tenantOfId(id) } : {}),
     },
   )
 }

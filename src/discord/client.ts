@@ -34,7 +34,7 @@ import { Gateway } from "@/discord/gateway"
 import { handleInteraction, notify, syncCommands } from "@/discord/interactions"
 import { builtinModules } from "@/discord/modules"
 import { Rest } from "@/discord/rest"
-import { checkGateway, checkRequest, currentTenant, tenantStore, withTenant } from "@/discord/sandbox"
+import { checkGateway, checkRequest, currentTenant, type Tenant, tenantStore, withTenant } from "@/discord/sandbox"
 import { startSchedules, stopSchedules } from "@/discord/schedule"
 import { trackInvites } from "@/discord/shared/invite"
 import { snowflakeTime } from "@/discord/views"
@@ -48,8 +48,15 @@ export interface Extension {
   setup?: (client: DefeatClient) => void | Promise<void>
 }
 
+/** Events whose data is the guild itself: its ID is the event's id. */
+const GUILD_EVENTS = new Set(["guildCreate", "guildUpdate", "guildDelete", "guildAvailable", "guildUnavailable"])
+
 /** The guild an event belongs to: its message's, the event's own, or its guild object's. */
-const guildOf = (data: Record<string, unknown>): string | undefined => {
+const guildOf = (data: Record<string, unknown>, type?: string): string | undefined => {
+  if (type && GUILD_EVENTS.has(type)) {
+    const id = (data.event as { id?: unknown } | undefined)?.id
+    if (typeof id === "string") return id
+  }
   for (const source of [data.message, data.interaction, data.event]) {
     const s = source as { guild_id?: unknown; guild?: { id?: unknown } } | undefined
     const id = s?.guild_id ?? s?.guild?.id
@@ -129,9 +136,9 @@ export class DefeatClient {
     this.rest = new Rest(options.token, options.api)
     this.baseStore = options.store ?? extensions.find((e) => e.store)?.store ?? memoryStore()
     if (options.sandbox)
-      this.rest.guard = (method, path) => {
+      this.rest.guard = (method, path, body) => {
         const tenant = currentTenant()
-        return tenant ? checkRequest(this, tenant, method, path) : undefined
+        return tenant ? checkRequest(this, tenant, method, path, body) : undefined
       }
     this.prefixes = (options.prefixes ?? []).map((p) =>
       p.includes("$") ? compile(p, this.registry, this.compileOptions) : p,
@@ -249,7 +256,13 @@ export class DefeatClient {
   runScript(program: Program, data: Record<string, unknown>): MaybePromise<string | null> {
     const options = this.runOptions(data)
     if (!this.options.sandbox) return withRun(() => run(program, options))
-    return withTenant({ guild: guildOf(data) }, () => withRun(() => run(program, options)))
+    return withTenant(this.tenantOf(data), () => withRun(() => run(program, options)))
+  }
+
+  /** The sandbox tenant of an event: the one its data names (schedules), else the guild it belongs to. */
+  tenantOf(data: Record<string, unknown>, type?: string): Tenant {
+    const given = data.tenant as Tenant | undefined
+    return given ?? { guild: guildOf(data, type ?? (data.command as Command | undefined)?.type) }
   }
 
   gatewaySend(op: number, d: unknown, shard?: number): void {
@@ -438,6 +451,9 @@ export class DefeatClient {
       string,
       unknown
     >
+    if (this.options.sandbox) runData.tenant = this.tenantOf(runData, c.type)
+    // under sandbox the reply and its timed delete are the script's own requests, confined like the rest
+    const confined = <T>(fn: () => T): T => (this.options.sandbox ? withTenant(runData.tenant as Tenant, fn) : fn())
     try {
       const output = await this.runScript(c.program, runData)
       const channel = container.channel ?? data.message?.channel_id ?? data.channel
@@ -445,17 +461,13 @@ export class DefeatClient {
       container.content = output
       const payload = container.payload(channel === data.message?.channel_id ? data.message.id : undefined)
       if (!payload) return
-      const sent = await this.rest.request<APIMessage>(
-        "POST",
-        `/channels/${channel}/messages`,
-        payload,
-        undefined,
-        container.files,
+      const sent = await confined(() =>
+        this.rest.request<APIMessage>("POST", `/channels/${channel}/messages`, payload, undefined, container.files),
       )
       if (container.deleteIn !== undefined) {
         const timer = setTimeout(() => {
           this.timers.delete(timer)
-          this.rest.request("DELETE", `/channels/${channel}/messages/${sent.id}`).catch(() => {})
+          confined(() => this.rest.request("DELETE", `/channels/${channel}/messages/${sent.id}`)).catch(() => {})
         }, container.deleteIn)
         this.timers.add(timer)
       }

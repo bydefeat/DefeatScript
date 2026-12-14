@@ -109,7 +109,10 @@ export const loadMember = async (ctx: Ctx, fn: string, guildId?: string, userId?
 export const listMembers = (client: DefeatClient, guild: string) =>
   paginate<Member>(client.rest, `/guilds/${guild}/members`, 1000, (m) => m.user.id)
 
-export const presence = (l: Loaded) => l.guild.presences?.find((p) => p.user.id === l.member.user.id)
+export const presence = (l: Loaded) =>
+  l.client.cache.raw.guilds.has(l.guild.id)
+    ? (l.client.cache.presence(l.guild.id, l.member.user.id) as GatewayPresenceUpdate | undefined)
+    : l.guild.presences?.find((p) => p.user.id === l.member.user.id)
 export const voice = (l: Loaded) => l.guild.voice_states?.find((v) => v.user_id === l.member.user.id)
 
 const manageable = async (l: Loaded) => {

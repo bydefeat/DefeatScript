@@ -21,10 +21,17 @@ export default defineModule({
       name: "$ws",
       args: [arg.string()],
       run: async (ctx, host) => {
-        const url = await checkUrl(host, ctx.env.net, ["ws:", "wss:"])
+        const url = await checkUrl(host, ctx.env.net, ["ws:", "wss:"], ctx.limits.signal)
         if (ctx.cancelled) return undefined
         const ws = new WebSocket(url)
         ws.binaryType = "arraybuffer"
+        // the socket belongs to whoever owns the run: when they cancel it (destroy, stop), it closes too
+        const cancel = ctx.env.cancel
+        if (cancel) {
+          const close = () => ws.close()
+          cancel.addEventListener("abort", close, { once: true })
+          ws.addEventListener("close", () => cancel.removeEventListener("abort", close), { once: true })
+        }
         return ctx.resources.addSocket(ws)
       },
     }),

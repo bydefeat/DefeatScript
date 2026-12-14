@@ -136,7 +136,7 @@ describe("message limits", () => {
 })
 
 describe("regex safety", () => {
-  test("nested unbounded quantifiers are refused, ordinary patterns are not", async () => {
+  test("the fallback shape check finds nested unbounded quantifiers, not ordinary patterns", async () => {
     const n = nestedQuantifier
     for (const bad of [
       "(a+)+",
@@ -167,15 +167,24 @@ describe("regex safety", () => {
       expect([fine, n(fine)]).toEqual([fine, false])
   })
 
-  test("$replaceRegex refuses a catastrophic pattern instead of freezing", async () => {
+  test("$replaceRegex stops a pattern that backtracks too long instead of freezing", async () => {
     const registry = new Registry(...stdlib)
     const go = (code: string) => run(compile(code, registry))
     expect(await go("$replaceRegex[a1b22;[0-9]+;g;#]")).toBe("a#b#")
-    const started = performance.now()
-    await expect(Promise.resolve().then(() => go(`$replaceRegex[${"a".repeat(40)}!;(a+)+b;;x]`))).rejects.toThrow(
-      "nested quantifier",
+    expect(await go("$replaceRegex[aaa bbb aaa;a+;g;x;1]")).toBe("x bbb aaa")
+    expect(await go("$replaceRegex[2024-01-02 and 2025-03-04;([0-9]+)-([0-9]+)-([0-9]+);g;$3/$2/$1]")).toBe(
+      "02/01/2024 and 04/03/2025",
     )
-    expect(performance.now() - started).toBeLessThan(500)
+    // the heuristic missed these: they are stopped by the time limit now, whatever their shape
+    for (const pattern of ["(a+)+b", "(a|a)*b", "(a|aa)+b", "(a+){10}b", `${"[a-z]*".repeat(9)}x`]) {
+      const started = performance.now()
+      await expect(Promise.resolve().then(() => go(`$replaceRegex[${"a".repeat(40)}!;${pattern};;x]`))).rejects.toThrow(
+        "backtracks too much",
+      )
+      expect(performance.now() - started).toBeLessThan(1500)
+    }
+    // the worker that was stopped is replaced: later patterns still run
+    expect(await go(`$replaceRegex[${"a".repeat(40)}b;a+b;;x]`)).toBe("x")
     await expect(Promise.resolve().then(() => go("$replaceRegex[x;(;;y]"))).rejects.toThrow("Invalid regex")
   })
 })

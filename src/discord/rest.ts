@@ -20,6 +20,11 @@ const RETRIES = 2
 /** Server errors that say the request did not get through, worth another try for idempotent requests. */
 const TRANSIENT = new Set([500, 502, 503, 504])
 
+const failure = (e: unknown, timeout: number) =>
+  e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")
+    ? `request timed out after ${Math.round(timeout)} ms`
+    : `network error: ${String(e)}`
+
 export const routeKey = (method: string, path: string) =>
   `${method} ${path.replace(/(?<!\/(?:channels|guilds|webhooks))\/\d{16,20}/g, "/:id")}`
 
@@ -30,7 +35,7 @@ export class Rest {
   private readonly buckets = new Map<string, number>()
   private globalUntil = 0
   /** Checked before every request is queued; a rejection is the request's error (the sandbox uses it). */
-  guard?: (method: string, path: string) => void | Promise<void>
+  guard?: (method: string, path: string, body?: unknown) => void | Promise<void>
 
   /** Milliseconds one attempt may take before it counts as failed. */
   timeout = 15_000
@@ -61,7 +66,7 @@ export class Rest {
       return Promise.reject(new Error(`Invalid Discord API path: ${path}`))
     let guarded: void | Promise<void>
     try {
-      guarded = this.guard?.(method, path)
+      guarded = this.guard?.(method, path, body)
     } catch (e) {
       return Promise.reject(e)
     }
@@ -105,11 +110,15 @@ export class Rest {
 
     let payload: string | FormData | undefined =
       body === undefined || body instanceof FormData ? body : JSON.stringify(body)
+    let timeout = this.timeout
     if (files?.length) {
       const form = new FormData()
       if (typeof payload === "string") form.append("payload_json", payload)
       files.forEach((f, i) => {
-        form.append(`files[${i}]`, new Blob([f.data as BlobPart]), f.name)
+        const blob = new Blob([f.data as BlobPart])
+        // an upload takes as long as its bytes do: allow for a slow link, about 50 KB a second
+        timeout += blob.size / 50
+        form.append(`files[${i}]`, blob, f.name)
       })
       payload = form
     }
@@ -130,11 +139,10 @@ export class Rest {
         },
         body: payload,
         // a stalled connection would otherwise hold up every later request on this route
-        signal: AbortSignal.timeout(this.timeout),
+        signal: AbortSignal.timeout(timeout),
       })
     } catch (e) {
-      const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")
-      return retry(timedOut ? `request timed out after ${this.timeout} ms` : `network error: ${String(e)}`)
+      return retry(failure(e, timeout))
     }
 
     const remaining = res.headers.get("x-ratelimit-remaining")
@@ -156,10 +164,24 @@ export class Rest {
       return retry(`${res.status}`)
     }
 
-    if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { message?: string; code?: number }
-      throw new DiscordAPIError(res.status, data.message ?? res.statusText, data.code)
+    // the body can still time out or break off after the headers came
+    let text: string
+    try {
+      text = await res.text()
+    } catch (e) {
+      if (!res.ok) throw new DiscordAPIError(res.status, res.statusText)
+      return retry(`reading the response failed: ${failure(e, timeout)}`)
     }
-    return (res.status === 204 ? undefined : await res.json()) as T
+    let data: unknown
+    try {
+      data = text === "" ? undefined : JSON.parse(text)
+    } catch {
+      if (res.ok) throw new DiscordAPIError(res.status, "the response is not JSON")
+    }
+    if (!res.ok) {
+      const error = (data ?? {}) as { message?: string; code?: number }
+      throw new DiscordAPIError(res.status, error.message ?? res.statusText, error.code)
+    }
+    return data as T
   }
 }

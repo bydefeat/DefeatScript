@@ -5,6 +5,7 @@ import type { Command } from "@/discord/commands/prefix"
 import { findSlash, hasSlashCommands, loadSlashCommands, slashJSON } from "@/discord/commands/slash"
 import { Container } from "@/discord/container"
 import { type DiscordData, discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 
 export interface Comp {
   type: number
@@ -172,7 +173,8 @@ export async function send(ctx: Ctx): Promise<APIMessage | undefined> {
   const container = data.container
   data.container = new Container()
   if (!i) return
-  return respond(data.client, i, container).catch(() => undefined)
+  // a reply over Discord's limits or refused by Discord is nothing sent, and $lastError says why
+  return respond(data.client, i, container).catch(failed(undefined))
 }
 
 async function execute(client: DefeatClient, program: Program, i: Interaction, command?: Command) {
@@ -185,14 +187,9 @@ async function execute(client: DefeatClient, program: Program, i: Interaction, c
     }
   } catch (e) {
     client.report(e)
-  } finally {
-    // $defer with nothing sent after it would show "thinking…" until the token expires (15 minutes)
-    await serial(i, async () => {
-      if (ack(i).thinking)
-        await client.rest.request("DELETE", `${webhook(i)}/messages/@original`).catch(() => undefined)
-      ack(i).thinking = false
-    })
   }
+  // a $defer whose script ends without a reply stays "thinking…": $async code, timers and $schedule
+  // may still answer it within the token's 15 minutes, so it is not deleted here
 }
 
 type Waiter = (event: string, data: unknown) => void

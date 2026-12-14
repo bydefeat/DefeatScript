@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { compile, defaultNet, guardedFetch, isPrivateAddress, Registry, Resources, run, Scope, stdlib } from "@/core"
+import { pinnedHttp, resolver } from "@/core/net"
 import { start, waitFor } from "@/test/harness"
 
 const registry = new Registry(...stdlib)
@@ -35,6 +36,10 @@ describe("network policy", () => {
       "::ffff:7f00:1",
       "64:ff9b::a9fe:a9fe",
       "2002:7f00:1::",
+      "::ffff:0:7f00:1",
+      "::ffff:0:10.0.0.1",
+      "fec0::1",
+      "64:ff9b:1::1.1.1.1",
     ])
       expect(isPrivateAddress(ip)).toBe(true)
     for (const ip of ["1.1.1.1", "8.8.8.8", "172.32.0.1", "2606:4700:4700::1111", "::ffff:8.8.8.8"])
@@ -65,6 +70,110 @@ describe("network policy", () => {
       expect(asked).toEqual(["http://1.1.1.1/"])
     } finally {
       globalThis.fetch = real
+    }
+  })
+
+  test("a cross-origin redirect drops credentials, a same-origin one keeps them; POST to GET drops the body", async () => {
+    const real = globalThis.fetch
+    const seen: { url: string; method?: string; auth: string | null; type: string | null; body: unknown }[] = []
+    const replies = [
+      new Response(null, { status: 307, headers: { location: "/same" } }),
+      new Response(null, { status: 303, headers: { location: "http://8.8.8.8/other" } }),
+      new Response("done"),
+    ]
+    globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
+      const h = new Headers(init.headers)
+      seen.push({
+        url: String(url),
+        method: init.method,
+        auth: h.get("authorization"),
+        type: h.get("content-type"),
+        body: init.body,
+      })
+      return replies.shift() as Response
+    }) as typeof fetch
+    try {
+      const res = await guardedFetch(
+        "http://1.1.1.1/start",
+        { method: "POST", body: "x", headers: { Authorization: "Bearer s", "Content-Type": "text/plain" } },
+        defaultNet,
+      )
+      expect(await res.text()).toBe("done")
+      expect(seen).toEqual([
+        { url: "http://1.1.1.1/start", method: "POST", auth: "Bearer s", type: "text/plain", body: "x" },
+        { url: "http://1.1.1.1/same", method: "POST", auth: "Bearer s", type: "text/plain", body: "x" },
+        { url: "http://8.8.8.8/other", method: "GET", auth: null, type: null, body: undefined },
+      ])
+    } finally {
+      globalThis.fetch = real
+    }
+  })
+
+  test("a host name is resolved once: plain http connects to the address that was checked", async () => {
+    const asked: string[] = []
+    using server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        asked.push(
+          `${req.method} ${req.headers.get("host")} ${await req.text()} ${req.headers.get("content-type")}`.toLowerCase(),
+        )
+        return new Response(Bun.gzipSync(new TextEncoder().encode("zipped")), {
+          headers: { "content-encoding": "gzip", "x-a": "1" },
+        })
+      },
+    })
+    const res = await pinnedHttp(
+      new URL(`http://rebind.invalid:${server.port}/p?q=1`),
+      { address: "127.0.0.1", family: 4 },
+      { method: "POST", body: "hello" },
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get("x-a")).toBe("1")
+    expect(await res.text()).toBe("zipped")
+    expect(asked).toEqual([`POST rebind.invalid:${server.port} hello text/plain;charset=utf-8`.toLowerCase()])
+
+    // the check's answer is the one used, however the name resolves later
+    const real = resolver.lookup
+    const env = { proxy: process.env.HTTP_PROXY, lower: process.env.http_proxy }
+    delete process.env.HTTP_PROXY
+    delete process.env.http_proxy
+    let lookups = 0
+    resolver.lookup = async () => {
+      lookups++
+      return [{ address: "1.1.1.1", family: 4 }]
+    }
+    try {
+      // 1.1.1.1 is public but nothing listens on port 9 of it here: the connection must go there, not to the
+      // loopback server a second lookup could have pointed at
+      const outcome = await guardedFetch(
+        `http://rebind.invalid:${server.port}/`,
+        {},
+        { ...defaultNet, timeout: 300 },
+      ).then(
+        (r) => r.status,
+        () => "failed",
+      )
+      expect(outcome).toBe("failed")
+      expect(lookups).toBe(1)
+      expect(asked).toHaveLength(1)
+    } finally {
+      resolver.lookup = real
+      if (env.proxy !== undefined) process.env.HTTP_PROXY = env.proxy
+      if (env.lower !== undefined) process.env.http_proxy = env.lower
+    }
+  })
+
+  test("a resolver that hangs gives up with the request's timeout", async () => {
+    const real = resolver.lookup
+    resolver.lookup = () => new Promise(() => {})
+    try {
+      const started = performance.now()
+      expect(await error(guardedFetch("http://slow.invalid/", {}, { ...defaultNet, timeout: 100 }))).not.toBe(
+        "no error",
+      )
+      expect(performance.now() - started).toBeLessThan(1000)
+    } finally {
+      resolver.lookup = real
     }
   })
 
@@ -136,6 +245,26 @@ describe("lifetimes", () => {
     const seen = scope.get("n")
     await sleep(40)
     expect(scope.get("n")).toBe(seen as number)
+  })
+
+  test("cancelling the owner closes the sockets its scripts opened", async () => {
+    using server = Bun.serve({
+      port: 0,
+      fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("no")),
+      websocket: { message() {} },
+    })
+    const cancel = new AbortController()
+    const resources = new Resources()
+    const id = await exec(`$ws[ws://localhost:${server.port}]`, {
+      resources,
+      signal: cancel.signal,
+      net: { allowPrivate: true },
+    })
+    const ws = resources.sockets.get(id as string) as WebSocket
+    await waitFor(() => ws.readyState === 1)
+    cancel.abort()
+    await waitFor(() => ws.readyState === 3)
+    expect(resources.sockets.size).toBe(0)
   })
 
   test("destroy() ends the client's running scripts", async () => {

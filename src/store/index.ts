@@ -69,7 +69,17 @@ export async function sqliteStore(
   sweep()
   const every = options.sweepInterval ?? 600_000
   // expired keys that are never read again would otherwise stay on disk forever
-  const timer = every > 0 ? setInterval(sweep, every) : undefined
+  // a busy or closed database must not throw out of a timer, which would end the process
+  const timer =
+    every > 0
+      ? setInterval(() => {
+          try {
+            sweep()
+          } catch {
+            // the next sweep tries again
+          }
+        }, every)
+      : undefined
   timer?.unref?.()
   let closed = false
   return {

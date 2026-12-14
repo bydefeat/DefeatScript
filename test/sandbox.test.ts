@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { DefeatClient } from "@/discord"
-import { checkRequest } from "@/discord/sandbox"
+import { checkRequest, withTenant } from "@/discord/sandbox"
 import { start, waitFor } from "@/test/harness"
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -117,6 +117,88 @@ describe("sandbox", () => {
       ["DELETE", "/invites/abc"],
     ])
       expect(await refused(m as string, p as string)).toBe(true)
+    client.destroy()
+  })
+
+  test("the reply itself is confined: $useChannel cannot send the output to another guild", async () => {
+    const { discord, errors } = await sandboxed("$useChannel[201]hello")
+    discord.message("!t")
+    await waitFor(() => errors.length === 1)
+    expect(String(errors[0])).toContain("/channels/201/messages")
+    expect(discord.posts).toHaveLength(0)
+  })
+
+  test("the cache shows a script only its own guild", async () => {
+    const { discord } = await sandboxed("$guildCount|$guildNames[,]|$guildExists[401]")
+    discord.message("!t")
+    await waitFor(() => discord.posts.length === 1)
+    expect(discord.posts[0]?.body.content).toBe("1|Home|false")
+  })
+
+  test("another guild's cached channels and guild are not read from the cache", async () => {
+    const { client } = await sandboxed("ok")
+    await withTenant({ guild: "400" }, async () => {
+      expect(client.cache.channels.get("201")).toBeUndefined()
+      expect(client.cache.channels.get("200")?.name).toBe("general")
+      expect([...client.cache.channels.keys()]).toEqual(["200"])
+      expect(client.cache.guilds.has("401")).toBe(false)
+      expect(client.cache.guilds.delete("401")).toBe(false)
+      await expect(client.fetchChannel("201")).rejects.toThrow(/sandbox/)
+    })
+    expect(client.cache.channels.get("201")?.name).toBe("other")
+    expect(client.cache.guilds.size).toBe(2)
+  })
+
+  test("a schedule fires as the guild that set it, and a tampered stored entry does not change that", async () => {
+    const { discord, client, errors } = await sandboxed("$schedule[s;30ms;$ban[$guildID;5]$ban[401;6]]queued")
+    discord.message("!t")
+    await waitFor(() => discord.posts.length === 1)
+    const [key, entry] = (await client.baseStore.list("schedule:"))[0] as [string, Record<string, unknown>]
+    expect(key).toBe("schedule:400/s")
+    await client.baseStore.set(key, { ...entry, guild: "401" } as never)
+    await waitFor(() => errors.length === 1)
+    expect(String(errors[0])).toContain("Guild 401")
+    expect(discord.requests.filter((r) => r.path.includes("/bans/")).map((r) => r.path)).toEqual(["/guilds/400/bans/5"])
+  })
+
+  test("guild events run as the guild they are about", () => {
+    const client = new DefeatClient({ token: "t", sandbox: true })
+    expect(client.tenantOf({ event: { id: "400", name: "x" } }, "guildUpdate")).toEqual({ guild: "400" })
+    expect(client.tenantOf({ event: { id: "5", guild_id: "400" } }, "channelUpdate")).toEqual({ guild: "400" })
+    expect(client.tenantOf({ tenant: { guild: "7" }, event: { guild_id: "400" } })).toEqual({ guild: "7" })
+    client.destroy()
+  })
+
+  test("bodies and DM channels", async () => {
+    const client = new DefeatClient({ token: "t", sandbox: true })
+    client.cache.raw.channels.set("200", { id: "200", type: 0, guild_id: "400" } as never)
+    client.cache.raw.channels.set("201", { id: "201", type: 0, guild_id: "401" } as never)
+    client.cache.raw.channels.set("9", { id: "9", type: 1 } as never)
+    const home = { guild: "400" }
+    const allowed = (method: string, path: string, body?: unknown) =>
+      checkRequest(client, home, method, path, body).then(
+        () => true,
+        () => false,
+      )
+    // a reply or forward may not quote another guild's channel
+    expect(await allowed("POST", "/channels/200/messages", { message_reference: { channel_id: "200" } })).toBe(true)
+    expect(await allowed("POST", "/channels/200/messages", { message_reference: { channel_id: "201" } })).toBe(false)
+    expect(await allowed("POST", "/channels/200/messages", { message_reference: { guild_id: "401" } })).toBe(false)
+    expect(await allowed("POST", "/channels/200/messages", { message_reference: { channel_id: "9" } })).toBe(false)
+    // voice moves, stages and follows point at channels of the tenant's own
+    expect(await allowed("PATCH", "/guilds/400/members/5", { channel_id: "200" })).toBe(true)
+    expect(await allowed("PATCH", "/guilds/400/members/5", { channel_id: "201" })).toBe(false)
+    expect(await allowed("POST", "/stage-instances", { channel_id: "200", topic: "x" })).toBe(true)
+    expect(await allowed("POST", "/stage-instances", { channel_id: "201", topic: "x" })).toBe(false)
+    expect(await allowed("POST", "/channels/200/followers", { webhook_channel_id: "201" })).toBe(false)
+    // a DM channel: send and look, nothing else
+    expect(await allowed("POST", "/channels/9/messages", { content: "hi" })).toBe(true)
+    expect(await allowed("POST", "/channels/9/typing")).toBe(true)
+    expect(await allowed("GET", "/channels/9")).toBe(true)
+    expect(await allowed("GET", "/channels/9/messages")).toBe(false)
+    expect(await allowed("DELETE", "/channels/9/messages/1")).toBe(false)
+    expect(await allowed("PATCH", "/channels/9/messages/1", { content: "x" })).toBe(false)
+    expect(await allowed("DELETE", "/stage-instances/9")).toBe(false)
     client.destroy()
   })
 

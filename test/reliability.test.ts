@@ -50,6 +50,45 @@ describe("REST reliability", () => {
     expect(seen).toHaveLength(3)
   })
 
+  test("a body that breaks off after the headers is retried for a GET and a DiscordAPIError otherwise", async () => {
+    const broken = () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(new TextEncoder().encode('{"ok":'))
+            c.error(new Error("connection reset"))
+          },
+        }),
+        { headers: { "content-type": "application/json" } },
+      )
+    const { api, seen } = serve((_, n) => (n === 0 ? broken() : Response.json({ ok: 1 })))
+    const rest = new Rest("t", api)
+    expect(await rest.request<{ ok: number }>("GET", "/users/@me")).toEqual({ ok: 1 })
+    expect(seen).toEqual(["GET", "GET"])
+    const post = serve(() => broken())
+    const error = await new Rest("t", post.api).request("POST", "/channels/1/messages", {}).catch((e) => e)
+    expect(error).toBeInstanceOf(DiscordAPIError)
+    expect(post.seen).toEqual(["POST"])
+  })
+
+  test("a response that is not JSON is a DiscordAPIError, not a SyntaxError", async () => {
+    const { api } = serve(() => new Response("<html>oops</html>", { status: 200 }))
+    await expect(new Rest("t", api).request("GET", "/users/@me")).rejects.toBeInstanceOf(DiscordAPIError)
+  })
+
+  test("an upload gets time for its bytes on top of the timeout", async () => {
+    const { api } = serve(async (req) => {
+      await req.arrayBuffer()
+      await sleep(80)
+      return Response.json({ id: "1" })
+    })
+    const rest = new Rest("t", api)
+    rest.timeout = 40
+    // 5 KB at 50 KB/s adds 100 ms
+    const files = [{ name: "a.bin", data: new Uint8Array(5000) }]
+    expect(await rest.request("POST", "/channels/1/messages", {}, undefined, files as never)).toEqual({ id: "1" })
+  })
+
   test("a stalled request times out instead of holding the route forever", async () => {
     const { api, seen } = serve(async (_, n) => {
       if (n === 0) await sleep(500)
@@ -152,11 +191,14 @@ describe("interaction responses", () => {
     expect(calls(discord)).toEqual(["POST /interactions/9/tok/callback", "PATCH /webhooks/1/tok/messages/@original"])
   })
 
-  test("$defer with nothing sent after it removes the thinking message", async () => {
-    const { discord } = await start([{ type: "interactionCreate", name: "btn", code: "$defer$c[nothing]" }])
+  test("$defer with nothing sent yet keeps the thinking message, so code still running can answer it", async () => {
+    const { discord } = await start([
+      { type: "interactionCreate", name: "btn", code: "$defer$async[$wait[40ms]$interactionFollowUp[late]]" },
+    ])
     interact(discord, { custom_id: "btn", component_type: 2 })
     await waitFor(() => calls(discord).length >= 2)
-    expect(calls(discord)).toEqual(["POST /interactions/9/tok/callback", "DELETE /webhooks/1/tok/messages/@original"])
+    await sleep(30)
+    expect(calls(discord)).toEqual(["POST /interactions/9/tok/callback", "POST /webhooks/1/tok"])
   })
 
   test("$defer followed by a reply edits the thinking message and deletes nothing", async () => {

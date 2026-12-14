@@ -13,7 +13,7 @@ $title[Profile]$description[Hello <@$authorID>]$color[#5865F2]$addField[Coins;$g
   - Steps, nesting depth and run time are limited.
   - Functions that touch the host are refused unless you enable them.
   - Private and local network addresses are refused.
-  - Regexes that can freeze the process are refused.
+  - A regex that backtracks too long is stopped after 250 ms instead of freezing the process.
 - **Sandbox mode.** It confines each script to the guild it runs for, for bots that run code written by the servers they are in.
 - **Runs on Bun, Node 22.13+ and Deno 2.**
 
@@ -138,7 +138,7 @@ Buttons, select menus and modals run commands with `type: "interactionCreate"`. 
 { type: "interactionCreate", name: "greet", code: "Hi <@$authorID>!$ephemeral" },
 ```
 
-Responses to one interaction run one after another, so two handlers never both send the first response. A command that calls `$defer` and sends nothing afterwards has its "thinking…" message removed.
+Responses to one interaction run one after another, so two handlers never both send the first response. After `$defer` the "thinking…" message stays until something answers it, so `$async` code, timers and `$schedule` can reply later within the interaction token's 15 minutes.
 
 ## Custom functions
 
@@ -234,10 +234,15 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 - **Network.**
   - Every URL a script fetches is checked after DNS resolution, and checked again on every redirect.
   - Private, loopback and link-local addresses are refused unless `allowPrivateNetwork` is set.
+  - Plain `http` connects to the address that was checked, so a host name that changes its answer (DNS rebinding) cannot reach an internal service such as cloud metadata. Over `https` such a host fails certificate validation. Behind an `HTTP_PROXY` the proxy resolves names instead.
+  - A redirect to another origin drops `Authorization`, `Cookie` and `Proxy-Authorization`.
   - Response bodies are capped at 25 MiB.
-- **Regex.** `$replaceRegex` refuses patterns with nested unbounded quantifiers such as `(a+)+`. Such patterns can take exponential time and freeze the process.
+- **Regex.** A JavaScript regex cannot be interrupted. Patterns like `(a+)+$`, `(a|a)*$` or `\w*\w*\w*x` take exponential or high polynomial time on text that almost matches. `$replaceRegex` therefore runs any pattern that can backtrack, on text longer than 20 characters, in a worker thread. The bot waits for that worker at most `regexLimits.timeout` (250 ms, exported from `@bydefeat/defeatscript/core`), then stops it and reports an error. Where worker threads are unavailable it falls back to refusing nested quantifiers.
 - **Sandbox.** With `sandbox: true` each guild's scripts act as if the bot were only in that guild:
-  - Discord requests and gateway commands must target that guild.
+  - Discord requests and gateway commands must target that guild. This includes the script's reply and its `$deleteIn`, and scheduled code, which runs as the guild that scheduled it.
+  - Channels named in a request body must be that guild's too: a reply or forward's `message_reference`, a voice move's or stage's `channel_id`, and a follow's `webhook_channel_id`.
+  - DM channels take only a new message, typing and a look at the channel. Another guild's scripts cannot read a user's DM history with the bot, or edit or delete the bot's messages there.
+  - The cache shows only that guild: `$guildCount`, `$guildNames`, channel and emoji lookups, and so on.
   - Guild arguments that name another guild are refused.
   - Stored variables are kept per guild, and DefeatDB data is too.
   - Admin functions (the bot's profile and status, global commands, `$botDestroy`, ...) and unsafe functions are refused at compile time.
@@ -267,6 +272,13 @@ await run(compile("Hello $toUpperCase[world]!", registry)) // "Hello WORLD!"
 - `maxSteps` and `maxDepth`.
 - `timeout`, or a `signal` to cancel the run.
 - `net`, the network policy.
+
+## Upgrading
+
+- Cooldowns of `$userCooldown`, `$guildCooldown`, `$channelCooldown` and `$memberCooldown` are now stored under keys no other command or ID list can produce. Cooldowns running when you upgrade start over once.
+- Guild variables used in a DM now belong to that DM channel instead of being shared by every DM.
+- After `$defer`, the "thinking…" message is no longer deleted when the script ends without a reply. `$async` code, timers and `$schedule` can still answer it.
+- Under `sandbox`, DM channels accept only sending, and the cache shows a script only its own guild.
 
 ## Development
 

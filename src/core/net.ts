@@ -1,5 +1,8 @@
 import { lookup } from "node:dns/promises"
-import { isIP } from "node:net"
+import http from "node:http"
+import { isIP, type LookupFunction } from "node:net"
+import { Readable } from "node:stream"
+import zlib from "node:zlib"
 import { DefeatError } from "@/core/syntax/ast"
 
 /** What scripts may reach over the network. */
@@ -56,11 +59,14 @@ const privateV6 = (ip: string): boolean => {
   const embedded = () => `${g6 >> 8}.${g6 & 255}.${g7 >> 8}.${g7 & 255}`
   if (g.slice(0, 7).every((x) => x === 0)) return g7 <= 1 // :: and ::1
   if (g.slice(0, 5).every((x) => x === 0) && (g5 === 0xffff || g5 === 0)) return privateV4(embedded()) // ::ffff:a.b.c.d
+  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g5 === 0) return privateV4(embedded()) // ::ffff:0:a.b.c.d
+  if (g0 === 0x64 && g1 === 0xff9b && g[2] === 1) return true // local-use NAT64 (64:ff9b:1::/48)
   if (g0 === 0x64 && g1 === 0xff9b) return privateV4(embedded()) // NAT64
   if (g0 === 0x2002) return privateV4(`${g1 >> 8}.${g1 & 255}.${(g[2] ?? 0) >> 8}.${(g[2] ?? 0) & 255}`) // 6to4
   return (
     (g0 & 0xfe00) === 0xfc00 || // unique local
     (g0 & 0xffc0) === 0xfe80 || // link-local
+    (g0 & 0xffc0) === 0xfec0 || // site-local (deprecated, still routed internally)
     (g0 & 0xff00) === 0xff00 || // multicast
     (g0 === 0x2001 && g1 === 0xdb8) // documentation
   )
@@ -74,18 +80,35 @@ export const isPrivateAddress = (ip: string): boolean => {
   return true
 }
 
-/**
- * Parses a URL a script asked for and checks it against the policy: only the given protocols, and
- * unless private addresses are allowed, every address the host name resolves to must be public.
- * The resolver is asked again by fetch itself, so a host that changes its answer in between (DNS
- * rebinding) can still slip through: the check stops scripts from naming internal hosts, it is not
- * a firewall.
- */
-export async function checkUrl(
+/** How host names are resolved; replaced in tests. */
+export const resolver = {
+  lookup: async (host: string): Promise<{ address: string; family: number }[]> =>
+    lookup(host, { all: true, verbatim: true }),
+}
+
+/** Rejects once signal aborts, so a hung resolver cannot outlast the request's timeout. */
+const abortable = <T>(p: Promise<T>, signal?: AbortSignal): Promise<T> => {
+  if (!signal) return p
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener("abort", abort, { once: true })
+    p.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort))
+  })
+}
+
+interface Checked {
+  url: URL
+  /** The public address the host name resolved to, when it was resolved */
+  address?: { address: string; family: number }
+}
+
+async function check(
   text: string,
   policy: NetPolicy,
-  protocols: readonly string[] = ["http:", "https:"],
-): Promise<URL> {
+  protocols: readonly string[],
+  signal?: AbortSignal,
+): Promise<Checked> {
   let url: URL
   try {
     url = new URL(text)
@@ -94,22 +117,129 @@ export async function checkUrl(
   }
   if (!protocols.includes(url.protocol))
     throw new DefeatError(`Only ${protocols.map((p) => p.slice(0, -1)).join(", ")} URLs are allowed, got "${text}"`)
-  if (policy.allowPrivate) return url
+  if (policy.allowPrivate) return { url }
   const host = url.hostname.replace(/^\[|\]$/g, "")
-  let addresses: string[]
-  if (isIP(host)) addresses = [host]
-  else {
-    try {
-      addresses = (await lookup(host, { all: true, verbatim: true })).map((a) => a.address)
-    } catch {
-      // not a DefeatError: a host that does not resolve is down, not refused by the policy
-      throw new Error(`Could not resolve ${host}`)
-    }
+  if (isIP(host)) {
+    if (isPrivateAddress(host))
+      throw new DefeatError(`${host} is a private or local address, scripts may only reach public hosts`)
+    return { url }
   }
-  if (!addresses.length || addresses.some(isPrivateAddress))
+  let addresses: { address: string; family: number }[]
+  try {
+    addresses = await abortable(resolver.lookup(host), signal)
+  } catch (e) {
+    if (signal?.aborted) throw e
+    // not a DefeatError: a host that does not resolve is down, not refused by the policy
+    throw new Error(`Could not resolve ${host}`)
+  }
+  if (!addresses.length || addresses.some((a) => isPrivateAddress(a.address)))
     throw new DefeatError(`${host} is a private or local address, scripts may only reach public hosts`)
-  return url
+  return { url, address: addresses[0] }
 }
+
+/**
+ * Parses a URL a script asked for and checks it against the policy: only the given protocols, and
+ * unless private addresses are allowed, every address the host name resolves to must be public.
+ * guardedFetch connects plain http to the very address checked here, so a host that changes its
+ * answer in between (DNS rebinding) cannot reach an internal http service such as cloud metadata;
+ * over https a rebound host fails certificate validation. Other callers (WebSockets) resolve again.
+ */
+export async function checkUrl(
+  text: string,
+  policy: NetPolicy,
+  protocols: readonly string[] = ["http:", "https:"],
+  signal?: AbortSignal,
+): Promise<URL> {
+  return (await check(text, policy, protocols, signal)).url
+}
+
+/** An HTTP proxy from the environment resolves host names itself: pinning an address would bypass it. */
+const proxied = () => {
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
+  return !!(env.HTTP_PROXY || env.http_proxy || env.ALL_PROXY || env.all_proxy)
+}
+
+const DECODERS: Record<string, () => NodeJS.ReadWriteStream> = {
+  gzip: () => zlib.createGunzip(),
+  "x-gzip": () => zlib.createGunzip(),
+  deflate: () => zlib.createInflate(),
+  br: () => zlib.createBrotliDecompress(),
+}
+
+/**
+ * fetch() over plain http to one given address, whatever the host name resolves to now. The request
+ * keeps its Host header, and the response comes back as fetch would give it, decompressed.
+ */
+export async function pinnedHttp(
+  url: URL,
+  address: { address: string; family: number },
+  init: RequestInit,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const method = (init.method ?? "GET").toUpperCase()
+  // a Request turns any body fetch takes (text, form data, bytes) into bytes and its Content-Type
+  const normalized =
+    init.body === undefined || init.body === null
+      ? undefined
+      : new Request(url, { method: "POST", body: init.body, headers: init.headers })
+  const headers = new Headers(normalized?.headers ?? init.headers)
+  const blob = normalized ? await normalized.blob() : undefined
+  const body = blob ? new Uint8Array(await blob.arrayBuffer()) : undefined
+  // Bun keeps a body's default Content-Type on the blob, not on the Request's headers
+  if (blob?.type && !headers.has("content-type")) headers.set("content-type", blob.type)
+  if (body) headers.set("content-length", String(body.length))
+  if (!headers.has("accept-encoding")) headers.set("accept-encoding", "gzip, deflate, br")
+  return new Promise<Response>((resolve, reject) => {
+    const req = http.request(
+      {
+        host: url.hostname.replace(/^\[|\]$/g, ""),
+        port: Number(url.port) || 80,
+        path: url.pathname + url.search,
+        method,
+        headers: Object.fromEntries(headers),
+        signal,
+        // no pooled sockets: the pool is keyed by host and port, and could hand over a connection to another address
+        agent: false,
+        lookup: ((_host, options, done) =>
+          options?.all
+            ? done(null, [address])
+            : (done as (e: null, a: string, f: number) => void)(
+                null,
+                address.address,
+                address.family,
+              )) as LookupFunction,
+      },
+      (res) => {
+        const out = new Headers()
+        for (const [name, value] of Object.entries(res.headers))
+          for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) out.append(name, v)
+        const status = res.statusCode ?? 502
+        const empty = method === "HEAD" || status === 204 || status === 304
+        let stream: Readable = res
+        const decode = DECODERS[String(res.headers["content-encoding"] ?? "").toLowerCase()]
+        if (decode && !empty) {
+          stream = res.pipe(decode() as unknown as NodeJS.WritableStream) as unknown as Readable
+          res.on("error", (e) => stream.destroy(e))
+          out.delete("content-encoding")
+          out.delete("content-length")
+        }
+        if (empty) res.resume()
+        resolve(
+          new Response(empty ? null : (Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>), {
+            status,
+            statusText: res.statusMessage,
+            headers: out,
+          }),
+        )
+      },
+    )
+    req.on("error", reject)
+    req.end(body)
+  })
+}
+
+/** Headers that carry credentials for one origin: dropped when a redirect leads to another. */
+const CREDENTIALS = ["authorization", "cookie", "proxy-authorization"]
 
 const REDIRECTS = 5
 
@@ -125,17 +255,28 @@ export async function guardedFetch(
 ): Promise<Response> {
   const timeout = AbortSignal.timeout(policy.timeout)
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
-  let url = await checkUrl(text, policy)
+  let target = await check(text, policy, ["http:", "https:"], combined)
   let options: RequestInit = { ...init, signal: combined, redirect: "manual" }
   for (let hop = 0; ; hop++) {
-    const res = await fetch(url, options)
+    const res =
+      target.address && target.url.protocol === "http:" && !proxied()
+        ? await pinnedHttp(target.url, target.address, options, combined)
+        : await fetch(target.url, options)
     const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null
     if (!location) return res
+    // the redirect's own body is never read: let its connection go
+    await res.body?.cancel().catch(() => {})
     if (hop >= REDIRECTS) throw new DefeatError(`Too many redirects fetching ${text}`)
-    url = await checkUrl(new URL(location, url).href, policy)
+    const from = target.url
+    target = await check(new URL(location, from).href, policy, ["http:", "https:"], combined)
+    const headers = new Headers(options.headers)
+    if (target.url.origin !== from.origin) for (const name of CREDENTIALS) headers.delete(name)
     // a 303, or a 301/302 after POST, turns into a GET without a body, like browsers do
-    if (res.status === 303 || ((res.status === 301 || res.status === 302) && options.method === "POST"))
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && options.method === "POST")) {
+      for (const name of ["content-type", "content-length", "content-encoding"]) headers.delete(name)
       options = { ...options, method: "GET", body: undefined }
+    }
+    options = { ...options, headers }
   }
 }
 
