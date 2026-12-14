@@ -1,9 +1,9 @@
 {
   "name": "@bydefeat/defeatscript",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Lightweight, fast scripting language for Discord bots. Bun-first, runs on Node and Deno.",
   "type": "module",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "LGPL-3.0-or-later",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/bydefeat/DefeatScript.git"
@@ -13,7 +13,8 @@
     "defeat": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "COPYING"
   ],
   "exports": {
     ".": {

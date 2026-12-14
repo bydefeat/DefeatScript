@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- License: GNU LGPL 3.0 or later (was LGPL 2.1). `LICENSE` holds the LGPL 3.0 and `COPYING` the GPL 3.0 it builds on.
+
 ## 1.0.1
 
 - The `defeat` command is installed with the package again: npm dropped it from 1.0.0 because of how its path was written.
