@@ -9,9 +9,20 @@ export {
 export { loadCommands } from "@/discord/commands/loader"
 export type { Command } from "@/discord/commands/prefix"
 export { Container, type FileUpload } from "@/discord/container"
-export { contextChannel, contextGuild, contextUser, currentMessage, type DiscordData, discord } from "@/discord/data"
+export {
+  contextChannel,
+  contextGuild,
+  contextUser,
+  currentMessage,
+  type DiscordData,
+  discord,
+  outputChannel,
+} from "@/discord/data"
 export { enums } from "@/discord/enums"
 export { type EventName, eventByDispatch, events, Intents } from "@/discord/events"
+export { failed, lastFailure, ok, recordFailure } from "@/discord/failures"
 export { Gateway, type GatewayOptions } from "@/discord/gateway"
+export { checkMessage, LIMITS } from "@/discord/limits"
 export { builtinModules } from "@/discord/modules"
 export { DiscordAPIError, Rest } from "@/discord/rest"
+export { currentTenant, type Tenant, tenantStore, withTenant } from "@/discord/sandbox"
