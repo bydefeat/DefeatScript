@@ -1,8 +1,8 @@
 import { readdir, readFile } from "node:fs/promises"
 import { resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 import { compile, type Program } from "@/core"
 import type { DefeatClient } from "@/discord/client"
+import { importFresh } from "@/discord/commands/fresh"
 
 export interface SlashCommand {
   data: { name: string; options?: { type: number }[] } & Record<string, unknown>
@@ -39,7 +39,7 @@ async function loadDir(client: DefeatClient, dir: string, root: Branch | undefin
     } else if (entry.name === "config.json") {
       branch.config = JSON.parse(await readFile(path, "utf8"))
     } else if (/\.(m?js|ts)$/.test(entry.name) && !entry.name.endsWith(".d.ts")) {
-      const mod = (await import(pathToFileURL(path).href)) as { default?: SlashCommand }
+      const mod = await importFresh<{ default?: SlashCommand }>(path)
       if (!mod.default?.data) continue
       const command = { ...mod.default, path }
       if (command.data.options?.some((o) => o.type === 1 || o.type === 2)) {

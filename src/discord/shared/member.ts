@@ -13,6 +13,7 @@ import {
 import { type Ctx, DefeatError, type MaybePromise, type Value } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import { contextGuild, contextUser, discord } from "@/discord/data"
+import { paginate } from "@/discord/shared/paginate"
 import { CDN } from "@/discord/views"
 
 export type Guild = Awaited<ReturnType<DefeatClient["fetchGuild"]>> & {
@@ -104,8 +105,9 @@ export const loadMember = async (ctx: Ctx, fn: string, guildId?: string, userId?
   return loaded(client, guild, member as Member)
 }
 
+/** Every member of a guild, read 1000 at a time (needs the Guild Members intent for more than one page). */
 export const listMembers = (client: DefeatClient, guild: string) =>
-  client.rest.request<Member[]>("GET", `/guilds/${guild}/members?limit=1000`)
+  paginate<Member>(client.rest, `/guilds/${guild}/members`, 1000, (m) => m.user.id)
 
 export const presence = (l: Loaded) => l.guild.presences?.find((p) => p.user.id === l.member.user.id)
 export const voice = (l: Loaded) => l.guild.voice_states?.find((v) => v.user_id === l.member.user.id)

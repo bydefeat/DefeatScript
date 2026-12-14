@@ -32,6 +32,7 @@ import {
   values,
   WebhookProps,
 } from "@/discord/shared/guild"
+import { paginate } from "@/discord/shared/paginate"
 import { plain, snowflakeTime } from "@/discord/views"
 
 const ID = /^\d{16,20}$/
@@ -370,7 +371,9 @@ export default defineModule({
       values("GuildSystemChannelFlags").filter((_, i) => g.system_channel_flags & (1 << i)),
     ),
     separated("$guildBannedMembers", async (g, ctx) =>
-      (await request<APIBan[]>(ctx, "GET", `/guilds/${g.id}/bans?limit=1000`)).map((b) => b.user.id),
+      (await paginate<APIBan>(discord(ctx).client.rest, `/guilds/${g.id}/bans`, 1000, (b) => b.user.id)).map(
+        (b) => b.user.id,
+      ),
     ),
     defineFunction({
       name: "$guildRoleIDs",

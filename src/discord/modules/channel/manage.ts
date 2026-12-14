@@ -1,6 +1,6 @@
 import type { APIMessage } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, Signal, type Value } from "@/core"
-import { contextChannel, contextGuild, discord } from "@/discord/data"
+import { contextChannel, contextGuild, discord, outputChannel } from "@/discord/data"
 import {
   ARCHIVE,
   bit,
@@ -542,7 +542,7 @@ export default [
       const sent = await request<APIMessage>(
         ctx,
         "POST",
-        `/channels/${contextChannel(ctx, "$sendMessage", id)}/messages`,
+        `/channels/${outputChannel(ctx, "$sendMessage", id)}/messages`,
         payload,
         undefined,
         files,

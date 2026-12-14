@@ -44,11 +44,16 @@ export const contextGuild = (ctx: Ctx, fn: string, id?: string): string => {
   return guild
 }
 
+/** The channel the event happened in (or the given one). $useChannel does not change it. */
 export const contextChannel = (ctx: Ctx, fn: string, id?: string): string => {
-  const channel = id || discord(ctx).container.channel || field(ctx, "channel_id")
+  const channel = id || field(ctx, "channel_id") || (discord(ctx).event as { channel?: { id?: string } })?.channel?.id
   if (!channel) throw new DefeatError(`${fn} needs a channel, pass a channel ID`)
   return channel
 }
+
+/** Where output goes by default: the given channel, else the one $useChannel picked, else the event's. */
+export const outputChannel = (ctx: Ctx, fn: string, id?: string): string =>
+  id || discord(ctx).container.channel || contextChannel(ctx, fn)
 
 export const contextUser = (ctx: Ctx, fn: string, id?: string): string => {
   const { message, event } = discord(ctx)

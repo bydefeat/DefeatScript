@@ -6,8 +6,16 @@ type Scope = "Global" | "User" | "Guild"
 const ownerId = (ctx: Ctx, scope: Scope, id: string | undefined, fn: string) => {
   if (scope === "Global") return "global"
   if (scope === "User") return contextUser(ctx, fn, id)
-  const message = discord(ctx).message as { guild_id?: string } | undefined
-  return !id && message && !message.guild_id ? "dm" : contextGuild(ctx, fn, id)
+  if (!id) {
+    // a DM has no guild: guild variables there belong to that one DM channel, not to every DM at once
+    const { message, event } = discord(ctx)
+    const source = (message ?? event) as
+      | { guild_id?: string; channel_id?: string; guild?: { id?: string }; channel?: { id?: string } }
+      | undefined
+    const channel = source?.channel_id ?? source?.channel?.id
+    if (source && !source.guild_id && !source.guild?.id && channel) return `dm-${channel}`
+  }
+  return contextGuild(ctx, fn, id)
 }
 
 const key = (scope: Scope, owner: string, name: string) => `var:${scope.toLowerCase()}:${owner}:${name}`

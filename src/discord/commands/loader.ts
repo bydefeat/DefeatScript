@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises"
 import { basename, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
+import { importFresh } from "@/discord/commands/fresh"
 import type { Command } from "@/discord/commands/prefix"
 
 export async function loadCommands(dir: string): Promise<Command[]> {
@@ -14,7 +14,7 @@ export async function loadCommands(dir: string): Promise<Command[]> {
       commands.push({ name: basename(path, ".ds"), code: (await readFile(path, "utf8")).trimEnd(), path })
       continue
     }
-    const mod = (await import(`${pathToFileURL(path).href}?t=${Date.now()}`)) as { default?: Command | Command[] }
+    const mod = await importFresh<{ default?: Command | Command[] }>(path)
     if (!mod.default) throw new Error(`${path}: expected a default export with a command or an array of commands`)
     for (const command of [mod.default].flat()) commands.push({ ...command, path })
   }

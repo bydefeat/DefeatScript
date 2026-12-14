@@ -32,10 +32,28 @@ export function memoryStore(): Store {
   }
 }
 
-export async function sqliteStore(path: string, table = "defeat_kv"): Promise<Store & { close(): void }> {
+export interface SqliteStoreOptions {
+  /** Milliseconds between sweeps that delete expired keys; 0 turns sweeping off. Default 10 minutes. */
+  sweepInterval?: number
+  /** Milliseconds a write waits for another process holding the database lock. Default 5000. */
+  busyTimeout?: number
+}
+
+export async function sqliteStore(
+  path: string,
+  table = "defeat_kv",
+  options: SqliteStoreOptions = {},
+): Promise<Store & { close(): void; sweep(): number }> {
   if (!/^\w+$/.test(table)) throw new Error(`Invalid table name "${table}"`)
   const { open } = (await import("#sqlite")) as { open: (path: string) => SqliteDatabase }
   const db = open(path)
+  const busy = Math.max(0, Math.floor(options.busyTimeout ?? 5000))
+  db.exec(`PRAGMA busy_timeout = ${busy}`)
+  // WAL lets readers go on while one connection writes; in-memory databases keep their own journal mode
+  if (path !== ":memory:" && path !== "") {
+    db.exec("PRAGMA journal_mode = WAL")
+    db.exec("PRAGMA synchronous = NORMAL")
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS ${table} (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER NOT NULL)`)
   const getStmt = db.prepare(`SELECT value FROM ${table} WHERE key = ? AND (expires = 0 OR expires > ?)`)
   const setStmt = db.prepare(
@@ -45,8 +63,17 @@ export async function sqliteStore(path: string, table = "defeat_kv"): Promise<St
   const listStmt = db.prepare(
     `SELECT key, value FROM ${table} WHERE substr(key, 1, length(?)) = ? AND (expires = 0 OR expires > ?) ORDER BY key`,
   )
-  db.exec(`DELETE FROM ${table} WHERE expires != 0 AND expires <= ${Date.now()}`)
+  db.exec(`CREATE INDEX IF NOT EXISTS ${table}_expires ON ${table} (expires) WHERE expires != 0`)
+  const sweepStmt = db.prepare(`DELETE FROM ${table} WHERE expires != 0 AND expires <= ?`)
+  const sweep = () => Number(sweepStmt.run(Date.now()).changes)
+  sweep()
+  const every = options.sweepInterval ?? 600_000
+  // expired keys that are never read again would otherwise stay on disk forever
+  const timer = every > 0 ? setInterval(sweep, every) : undefined
+  timer?.unref?.()
+  let closed = false
   return {
+    sweep,
     get: (key) => {
       const row = getStmt.get(key, Date.now()) as { value: string } | undefined
       return row ? (JSON.parse(row.value) as Value) : undefined
@@ -65,7 +92,10 @@ export async function sqliteStore(path: string, table = "defeat_kv"): Promise<St
         JSON.parse(r.value) as Value,
       ]),
     close: () => {
-      for (const s of [getStmt, setStmt, delStmt, listStmt]) s.finalize?.()
+      if (closed) return
+      closed = true
+      clearInterval(timer)
+      for (const s of [getStmt, setStmt, delStmt, listStmt, sweepStmt]) s.finalize?.()
       db.close()
     },
   }

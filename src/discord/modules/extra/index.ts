@@ -1,7 +1,15 @@
 import type { APIChannel, APIMessage } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
 import { parseDuration } from "@/core/stdlib/time"
-import { auditReason, contextChannel, contextGuild, contextUser, currentMessage, discord } from "@/discord/data"
+import {
+  auditReason,
+  contextChannel,
+  contextGuild,
+  contextUser,
+  currentMessage,
+  discord,
+  outputChannel,
+} from "@/discord/data"
 import { cancelSchedule, schedule, scheduled } from "@/discord/schedule"
 import { CDN, memberView, plain, snowflakeTime, userView } from "@/discord/views"
 
@@ -30,7 +38,7 @@ export default defineModule({
         await schedule(discord(ctx).client, id, {
           code,
           at: Date.now() + parseDuration(duration),
-          channel: optional(() => contextChannel(ctx, "$schedule")),
+          channel: optional(() => outputChannel(ctx, "$schedule")),
           guild: optional(() => contextGuild(ctx, "$schedule")),
           user: optional(() => contextUser(ctx, "$schedule")),
         })
@@ -101,7 +109,7 @@ export default defineModule({
       run: async (ctx, content) => {
         const sent = await discord(ctx).client.rest.request<APIMessage>(
           "POST",
-          `/channels/${contextChannel(ctx, "$send")}/messages`,
+          `/channels/${outputChannel(ctx, "$send")}/messages`,
           { content, allowed_mentions: { parse: ["users"] } },
         )
         return sent.id

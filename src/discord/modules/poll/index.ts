@@ -3,6 +3,7 @@ import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core
 import { parseDuration } from "@/core/stdlib/time"
 import { contextChannel, discord } from "@/discord/data"
 import { emojiText, enumOf, list, ok, parseEmoji } from "@/discord/shared/channel"
+import { paginate } from "@/discord/shared/paginate"
 
 interface Vote {
   channel_id: string
@@ -93,12 +94,15 @@ export default defineModule({
       args: [arg.string().optional()],
       run: async (ctx, sep) => {
         const v = vote(ctx, "$pollAnswerVoterIDs")
-        const res = await discord(ctx).client.rest.request<{ users: APIUser[] }>(
-          "GET",
-          `/channels/${v.channel_id}/polls/${v.message_id}/answers/${v.answer_id}?limit=100`,
+        const users = await paginate<APIUser>(
+          discord(ctx).client.rest,
+          `/channels/${v.channel_id}/polls/${v.message_id}/answers/${v.answer_id}`,
+          100,
+          (u) => u.id,
+          (page) => (page as { users?: APIUser[] }).users ?? [],
         )
         return list(
-          res.users.map((u) => u.id),
+          users.map((u) => u.id),
           sep,
         )
       },

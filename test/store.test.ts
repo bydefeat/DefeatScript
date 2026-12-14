@@ -56,6 +56,26 @@ describe("sqliteStore on disk", () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  test("uses WAL and sweeps expired keys that are never read again", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "defeat-"))
+    const file = join(dir, "bot.db")
+    const store = await sqliteStore(file, "kv", { sweepInterval: 0 })
+    store.set("short", 1, 5)
+    store.set("keep", 2)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(store.sweep()).toBe(1)
+    expect(store.sweep()).toBe(0)
+    expect(store.get("keep")).toBe(2)
+    store.close()
+    store.close()
+    const { Database } = await import("bun:sqlite")
+    const raw = new Database(file)
+    expect((raw.query("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode).toBe("wal")
+    expect(raw.query("SELECT count(*) AS n FROM kv").get()).toEqual({ n: 1 })
+    raw.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   test("rejects unsafe table names", async () => {
     await expect(sqliteStore(":memory:", "x; DROP TABLE y")).rejects.toThrow("Invalid table name")
   })

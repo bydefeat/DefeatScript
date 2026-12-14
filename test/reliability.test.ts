@@ -240,3 +240,69 @@ describe("cache bounds", () => {
     expect(cache.channels.get("t1")).toMatchObject({ id: "t1", guild_id: "g" })
   })
 })
+
+describe("command reloading", () => {
+  test("a changed command file is loaded again, an unchanged one reuses its module", async () => {
+    const { mkdtempSync, rmSync, writeFileSync, utimesSync } = await import("node:fs")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const { importFresh } = await import("@/discord/commands/fresh")
+    const { loadCommands } = await import("@/discord/commands/loader")
+    const dir = mkdtempSync(join(tmpdir(), "defeat-reload-"))
+    const file = join(dir, "hi.js")
+    try {
+      writeFileSync(file, 'export default { name: "hi", code: "one" }\n')
+      const a = await importFresh<object>(file)
+      expect(await importFresh<object>(file)).toBe(a)
+      expect((await loadCommands(dir))[0]?.code).toBe("one")
+      writeFileSync(file, 'export default { name: "hi", code: "two!" }\n')
+      utimesSync(file, new Date(), new Date(Date.now() + 5000))
+      expect((await loadCommands(dir))[0]?.code).toBe("two!")
+      expect(await importFresh<object>(file)).not.toBe(a)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("pagination", () => {
+  test("reads every page by after, and stops at the cap", async () => {
+    const all = Array.from({ length: 2500 }, (_, i) => ({ user: { id: String(1000 + i) } }))
+    const { api, seen } = serve((req) => {
+      const url = new URL(req.url)
+      const limit = Number(url.searchParams.get("limit"))
+      const after = url.searchParams.get("after")
+      const from = after ? all.findIndex((m) => m.user.id === after) + 1 : 0
+      return Response.json(all.slice(from, from + limit))
+    })
+    const { paginate } = await import("@/discord/shared/paginate")
+    const rest = new Rest("t", api)
+    const members = await paginate<{ user: { id: string } }>(rest, "/guilds/1/members", 1000, (m) => m.user.id)
+    expect(members).toHaveLength(2500)
+    expect(new Set(members.map((m) => m.user.id)).size).toBe(2500)
+    expect(seen).toHaveLength(3)
+    const capped = await paginate<{ user: { id: string } }>(
+      rest,
+      "/guilds/1/members",
+      1000,
+      (m) => m.user.id,
+      undefined,
+      1500,
+    )
+    expect(capped).toHaveLength(1500)
+  })
+
+  test("a page that does not move forward ends the loop", async () => {
+    const { api, seen } = serve(() => Response.json({ users: [{ id: "1" }, { id: "2" }] }))
+    const { paginate } = await import("@/discord/shared/paginate")
+    const users = await paginate<{ id: string }>(
+      new Rest("t", api),
+      "/channels/1/polls/2/answers/1",
+      2,
+      (u) => u.id,
+      (p) => (p as { users: { id: string }[] }).users,
+    )
+    expect(users).toHaveLength(2)
+    expect(seen).toHaveLength(2)
+  })
+})
