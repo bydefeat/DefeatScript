@@ -206,3 +206,17 @@ describe("nesting limit", () => {
     expect(() => compile(`$if[${"!".repeat(5000)}1;a;b]`, registry)).toThrow("nested more than 200")
   })
 })
+
+describe("registry", () => {
+  test("replace with a repeated name: the last wins and nothing is left removed", () => {
+    const registry = new Registry(...stdlib)
+    const first = { name: "$toUpperCase", args: [], run: () => "first" }
+    const second = { name: "$toUpperCase", args: [], run: () => "second" }
+    const extra = { name: "$extra", args: [], run: () => "x" }
+    registry.replace(first as never, { name: "ext", functions: [second, extra] } as never)
+    expect(registry.get("$toUpperCase")).toBe(second as never)
+    expect(registry.moduleOf("$toUpperCase")).toBe("ext")
+    expect(registry.get("$extra")).toBe(extra as never)
+    expect(registry.get("$toLowerCase")).toBeDefined()
+  })
+})

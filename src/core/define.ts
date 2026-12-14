@@ -129,9 +129,21 @@ export class Registry {
     return this
   }
 
+  /**
+   * Adds functions, replacing any with the same name, the last of them winning when the items repeat a
+   * name. It cannot fail halfway, so a repeated name never leaves a function removed and not put back.
+   */
   replace(...items: (FunctionDef | Module)[]): this {
-    for (const item of items) for (const fn of "functions" in item ? item.functions : [item]) this.fns.delete(fn.name)
-    return this.add(...items)
+    const latest = new Map<string, [FunctionDef, string | undefined]>()
+    for (const item of items)
+      for (const fn of "functions" in item ? item.functions : [item])
+        latest.set(fn.name, [fn, "functions" in item ? item.name : undefined])
+    for (const [name, [fn, module]] of latest) {
+      this.fns.set(name, fn)
+      if (module) this.modules.set(name, module)
+      else this.modules.delete(name)
+    }
+    return this
   }
 
   get(name: string): FunctionDef | undefined {
