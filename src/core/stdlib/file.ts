@@ -76,6 +76,8 @@ export default defineModule({
     defineFunction({ name: "$pathJoin", args: [arg.string().rest()], run: (_ctx, paths) => path.join(...paths) }),
     defineFunction({
       name: "$pathResolve",
+      // a relative path resolves against the bot's working directory, which is the host's to know
+      tier: "unsafe",
       args: [arg.string().rest()],
       run: (_ctx, paths) => path.resolve(...paths),
     }),

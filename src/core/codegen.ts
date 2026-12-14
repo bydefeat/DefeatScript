@@ -1,6 +1,15 @@
 import { type CheckOptions, check, matchEnum } from "@/core/check"
 import type { Arg, Registry } from "@/core/define"
-import { type Compiled, Ctx, type MaybePromise, type Program, type Result, Signal, then } from "@/core/runtime/run"
+import {
+  type Compiled,
+  Ctx,
+  callLimits,
+  type MaybePromise,
+  type Program,
+  type Result,
+  Signal,
+  then,
+} from "@/core/runtime/run"
 import { looseEquals, stringify, truthy, type Value } from "@/core/runtime/value"
 import { MAX_ARRAY, MAX_STRING } from "@/core/stdlib/limits"
 import { type Call, DefeatError, type Expr, type Part } from "@/core/syntax/ast"
@@ -98,10 +107,22 @@ class Codegen {
 
     const body: Compiled = (ctx) => {
       ctx.step(span)
-      return then(
-        then(evalAll(argFns, ctx, 0, new Array(argFns.length)), (args) => invoke(ctx, args)),
-        finish,
-      )
+      if (ctx.frames >= callLimits.frames)
+        throw new DefeatError(
+          `Calls are nested more than ${callLimits.frames} deep (too deep a recursion)`,
+          span,
+          source,
+        )
+      // counted while this call is on the stack: a call that goes async returns, and its stack with it
+      ctx.frames++
+      try {
+        return then(
+          then(evalAll(argFns, ctx, 0, new Array(argFns.length)), (args) => invoke(ctx, args)),
+          finish,
+        )
+      } finally {
+        ctx.frames--
+      }
     }
     if (!silent) return body
 

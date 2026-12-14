@@ -19,6 +19,7 @@ export {
   type Compiled,
   Ctx,
   type CtxEnv,
+  callLimits,
   type Limits,
   type MaybePromise,
   type Program,

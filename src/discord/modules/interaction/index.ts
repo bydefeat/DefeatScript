@@ -1,5 +1,5 @@
 import type { APIEmbed, APIMessage } from "discord-api-types/v10"
-import { arg, type Ctx, defineFunction, defineModule, type Lazy, Signal, type Value } from "@/core"
+import { arg, type Ctx, DefeatError, defineFunction, defineModule, type Lazy, Signal, type Value } from "@/core"
 import { parseDuration } from "@/core/stdlib/time"
 import { Container } from "@/discord/container"
 import { discord } from "@/discord/data"
@@ -303,7 +303,10 @@ export default defineModule({
       name: "$launchActivity",
       run: async (ctx) => {
         const i = interactionOf(ctx)
-        if (i && canModal(i)) await callback(discord(ctx).client, i, 12)
+        if (i && canModal(i) && !ack(i).replied && !ack(i).deferred) {
+          await callback(discord(ctx).client, i, 12)
+          ack(i).replied = true
+        }
       },
     }),
     defineFunction({ name: "$locale", run: (ctx) => interactionOf(ctx)?.locale }),
@@ -341,6 +344,11 @@ export default defineModule({
         const i = interactionOf(ctx)
         const modal = build(ctx).modal
         if (!i || !canModal(i) || !modal) return
+        // only as the first answer to the interaction: after $defer or a reply Discord refuses it
+        if (ack(i).replied || ack(i).deferred) {
+          failed(undefined)(new DefeatError("$showModal: the interaction was already answered or deferred"))
+          return
+        }
         await callback(discord(ctx).client, i, 9, modal).catch(failed(undefined))
         ack(i).replied = true
         discord(ctx).container = new Container()

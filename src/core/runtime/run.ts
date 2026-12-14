@@ -50,6 +50,13 @@ const deadline = (cancel?: AbortSignal, timeout?: number): AbortSignal | undefin
   return cancel ? AbortSignal.any([cancel, t]) : t
 }
 
+/**
+ * How many calls may run inside one another at once. Each nested call takes several JavaScript stack
+ * frames, and Node's stack is small: past this, a deep recursion ends with this limit's error rather
+ * than the engine's stack overflow, wherever it happens to hit.
+ */
+export const callLimits = { frames: 500 }
+
 /** Steps counted for a run and the detached code it starts without waiting ($async). */
 interface Budget {
   steps: number
@@ -59,6 +66,8 @@ export class Ctx {
   /** Shared with $async forks, so a loop of $async cannot multiply the step limit. */
   private budget: Budget = { steps: 0 }
   depth = 0
+  /** Calls running inside one another right now, on this stack (see MAX_FRAMES) */
+  frames = 0
   readonly started = performance.now()
   /**
    * When this run's time is up, checked on every step: a synchronous run never yields to the event
@@ -138,6 +147,8 @@ type Timer = ReturnType<typeof setTimeout>
 
 /** Named and unnamed timers and the sockets started by scripts, owned by whoever runs them so they can all be stopped. */
 export class Resources {
+  /** How many timers and sockets one owner (a client, a sandboxed guild) may have running at once */
+  static limits = { timers: 1000, sockets: 50 }
   readonly named = { timeout: new Map<string, Timer>(), interval: new Map<string, Timer>() }
   readonly all = new Set<Timer>()
   readonly sockets = new Map<string, WebSocket>()

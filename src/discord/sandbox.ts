@@ -132,7 +132,11 @@ const bodyTargets = (body: unknown): { channels: string[]; guilds: string[] } =>
     webhook_channel_id?: unknown
     message_reference?: { channel_id?: unknown; guild_id?: unknown }
   }
-  const str = (...xs: unknown[]) => xs.filter((x): x is string => typeof x === "string" && x !== "")
+  // Discord takes a snowflake as a JSON number too: a number must be checked like the same digits
+  const str = (...xs: unknown[]) =>
+    xs
+      .map((x) => (typeof x === "number" || typeof x === "bigint" ? String(x) : x))
+      .filter((x): x is string => typeof x === "string" && x !== "")
   return {
     channels: str(b.channel_id, b.webhook_channel_id, b.message_reference?.channel_id),
     guilds: str(b.message_reference?.guild_id),

@@ -1,6 +1,7 @@
 import { isIP } from "node:net"
 import { arg, defineFunction, defineModule } from "@/core/define"
 import { checkUrl } from "@/core/net"
+import { Resources } from "@/core/runtime/run"
 import type { Value } from "@/core/runtime/value"
 import { parseJSON } from "@/core/stdlib/json"
 import { DefeatError } from "@/core/syntax/ast"
@@ -23,6 +24,8 @@ export default defineModule({
       name: "$ws",
       args: [arg.string()],
       run: async (ctx, host) => {
+        if (ctx.resources.sockets.size >= Resources.limits.sockets)
+          throw new DefeatError(`$ws: too many sockets open (limit ${Resources.limits.sockets}); close some first`)
         const url = await checkUrl(host, ctx.env.net, ["ws:", "wss:"], ctx.limits.signal)
         // a WebSocket resolves the host again itself: over plain ws: a host that answers with a public
         // address for the check and a private one for the connection (DNS rebinding) would reach

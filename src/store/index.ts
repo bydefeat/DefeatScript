@@ -91,7 +91,10 @@ export async function sqliteStore(
     set: (key, value, ttl) => {
       setStmt.run(
         key,
-        JSON.stringify(value, (_, x) => (typeof x === "bigint" ? x.toString() : x)),
+        // JSON has no NaN or Infinity: kept as their text, which a script reads the same, not as null
+        JSON.stringify(value, (_, x) =>
+          typeof x === "bigint" || (typeof x === "number" && !Number.isFinite(x)) ? String(x) : x,
+        ),
         ttl ? Date.now() + ttl : 0,
       )
     },

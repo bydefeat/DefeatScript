@@ -1,5 +1,5 @@
 import { arg, defineFunction, defineModule, type Lazy } from "@/core/define"
-import type { Ctx } from "@/core/runtime/run"
+import { type Ctx, Resources } from "@/core/runtime/run"
 import { DefeatError } from "@/core/syntax/ast"
 
 const UNITS: Record<string, number> = {
@@ -142,6 +142,9 @@ const schedule = (kind: "timeout" | "interval") =>
     run: (ctx, code: Lazy, time, name) => {
       const ms = time ? delay(time) : 0
       const timers = ctx.resources
+      // a named timer replaces its namesake, so it only counts when the name is new
+      if (timers.all.size >= Resources.limits.timers && !(name && timers.named[kind].has(name)))
+        throw new DefeatError(`Too many timers running (limit ${Resources.limits.timers}); clear some first`)
       // the scope is the one where the timer was set ($loop's variable included), not wherever the
       // run that set it happens to be when it fires
       const scope = ctx.scope
@@ -188,6 +191,8 @@ export default defineModule({
       run: (ctx, duration) =>
         new Promise<string>((resolve, reject) => {
           const signal = ctx.limits.signal
+          // a run that is already over does not wait out the whole duration first
+          if (signal?.aborted || ctx.remaining() <= 0) return reject(new DefeatError("Run aborted"))
           const abort = () => {
             clearTimeout(timer)
             reject(new DefeatError("Run aborted"))

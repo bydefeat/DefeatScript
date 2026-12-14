@@ -140,7 +140,9 @@ async function respondNow(client: DefeatClient, i: Interaction, c: Container): P
     if (b.choices.length) await callback(client, i, 8, { choices: b.choices })
     return
   }
-  if (b.modal && !a.replied && canModal(i)) {
+  // a modal must be the first answer: after $defer or a reply Discord refuses it, and the message
+  // the script built would be lost with it
+  if (b.modal && !a.replied && !a.deferred && canModal(i)) {
     a.replied = true
     await callback(client, i, 9, b.modal)
     return

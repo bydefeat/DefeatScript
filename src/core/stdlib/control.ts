@@ -115,9 +115,25 @@ const callLocal = (ctx: Ctx, name: string, values: readonly Value[], strict: boo
   // parameters belong to the call, even when the defining scope has a variable of the same name
   for (const [i, p] of fn.params.entries()) ctx.scope.local(p, values[i] ?? null)
   ctx.depth++
-  return then(fn.body(ctx), (r): Result => {
+  const restore = () => {
     ctx.scope = outer
     ctx.depth--
+  }
+  // an error must not leave the caller in the function's scope: a $try around the call goes on there
+  let r: MaybePromise<Result>
+  try {
+    r = fn.body(ctx)
+  } catch (e) {
+    restore()
+    throw e
+  }
+  if (r instanceof Promise)
+    r = r.catch((e) => {
+      restore()
+      throw e
+    })
+  return then(r, (r): Result => {
+    restore()
     if (!(r instanceof Signal)) return r
     if (r.type === "return") return r.value
     return r.type === "stop" ? r : ""

@@ -228,7 +228,8 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
   - `$eval` compiles its text without unsafe functions even when `allowUnsafe` is on, because that text is usually user input.
 - **Limits.**
   - A run stops after 100 000 steps. `$async` code takes its steps from the same budget, so a loop of `$async` cannot multiply it.
-  - Calls nest at most 200 levels deep, and one condition holds at most 1 000 operators.
+  - Calls nest at most 200 levels deep in the source, and one condition holds at most 1 000 operators. At run time at most 500 calls run inside one another (`callLimits.frames`), so a deep recursion ends with a clear error before the engine's own stack runs out, on Node as on Bun.
+  - Each client (and under `sandbox` each guild) runs at most 1 000 timers and 50 sockets at once (`Resources.limits`).
   - `timeout` bounds its time, and is checked on every step: a run that never waits still stops on time.
   - No call returns, and no text joins into, a string over 10 million characters or an array over 1 million items. `$inflate` stops at that size while it unpacks, and big integers stop at about 24 000 digits.
 - **Network.**
@@ -288,6 +289,10 @@ await run(compile("Hello $toUpperCase[world]!", registry)) // "Hello WORLD!"
 - JSON integers too large for a number (snowflakes) are kept as their exact digits, as text.
 - A local function's parameters no longer overwrite a variable of the same name where the function was defined, and `$setTimeout`/`$setInterval` code sees the variables of the place it was set (a `$loop`'s variable included).
 - `$ws` refuses plain `ws://` to host names unless `allowPrivateNetwork` is set.
+- `$pathResolve` is now `unsafe`: it reveals the bot's working directory.
+- `$httpRequest` refuses a GET or HEAD with a body, which before silently returned nothing.
+- A modal built after `$defer` or a reply is no longer sent (Discord refuses it); the reply is. `$showModal` then records an error for `$lastError`.
+- The SQLite store keeps `NaN` and `Infinity` as their text instead of `null`.
 
 ## Development
 
