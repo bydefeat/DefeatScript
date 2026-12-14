@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- The `defeat` command is installed with the package again: npm dropped it from 1.0.0 because of how its path was written.
+
 ## 1.0.0
 
 First stable release.
