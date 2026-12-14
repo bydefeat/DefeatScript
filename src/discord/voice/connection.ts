@@ -1,7 +1,7 @@
 import { createSocket, type Socket } from "node:dgram"
-import { createReadStream } from "node:fs"
 import { DefeatError } from "@/core"
 import type { DefeatClient } from "@/discord/client"
+import { openAudio } from "@/discord/voice/audio"
 import { DAVE_VERSION, DaveSession } from "@/discord/voice/dave"
 import { oggPackets, opusSamples } from "@/discord/voice/ogg"
 import { discoveryRequest, ENCRYPTION_MODE, parseDiscovery, rtpHeader, SILENCE, sealPacket } from "@/discord/voice/rtp"
@@ -40,13 +40,6 @@ interface Track {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)))
-
-const openAudio = async (source: string, signal: AbortSignal): Promise<AsyncIterable<Uint8Array>> => {
-  if (!/^https?:\/\//.test(source)) return createReadStream(source)
-  const res = await fetch(source, { signal })
-  if (!res.ok || !res.body) throw new DefeatError(`could not fetch audio (HTTP ${res.status})`)
-  return res.body
-}
 
 export class VoiceConnection {
   readonly client: DefeatClient
