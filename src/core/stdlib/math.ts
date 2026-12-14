@@ -2,7 +2,14 @@ import { arg, defineFunction, defineModule } from "@/core/define"
 import { DefeatError } from "@/core/syntax/ast"
 
 const fold = (name: string, fn: (a: number, b: number) => number) =>
-  defineFunction({ name, args: [arg.number().rest()], run: (_ctx, nums) => nums.reduce(fn) })
+  defineFunction({
+    name,
+    args: [arg.number().rest()],
+    run: (_ctx, nums) => {
+      if (!nums.length) throw new DefeatError(`${name} needs at least one number`)
+      return nums.reduce(fn)
+    },
+  })
 
 const bigFold = (name: string, fn: (a: bigint, b: bigint) => bigint) =>
   defineFunction({

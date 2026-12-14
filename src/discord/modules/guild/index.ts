@@ -162,13 +162,17 @@ const TemplateProps: Props<APITemplate> = {
 
 const template = (ctx: Ctx, code: string) => request<APITemplate>(ctx, "GET", `/guilds/templates/${code}`)
 
-const set = (name: string, field: string, value: (v: string | undefined) => unknown = (v) => v || null) =>
+const set = (
+  name: string,
+  field: string,
+  value: (ctx: Ctx, v: string | undefined) => unknown = (_ctx, v) => v || null,
+) =>
   defineFunction({
     name,
     args: [arg.string(), arg.string().optional(), arg.string().optional()],
     run: async (ctx, id, v, reason) =>
       ok(
-        Promise.resolve(value(v)).then((body) =>
+        Promise.resolve(value(ctx, v)).then((body) =>
           request(ctx, "PATCH", `/guilds/${contextGuild(ctx, name, id)}`, { [field]: body }, reason),
         ),
       ),
@@ -498,7 +502,7 @@ export default defineModule({
       name: "$createGuild",
       args: [arg.string(), arg.string().optional(), arg.string().optional()],
       run: async (ctx, name, url, code) => {
-        const body = { name, icon: (await image(url)) ?? undefined }
+        const body = { name, icon: (await image(ctx, url)) ?? undefined }
         const path = code ? `/guilds/templates/${code}` : "/guilds"
         return (await request<{ id: string }>(ctx, "POST", path, body).catch(() => null))?.id ?? null
       },

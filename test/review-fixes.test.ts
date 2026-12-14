@@ -48,7 +48,69 @@ describe("review fixes: core", () => {
   })
 })
 
+describe("review fixes: stdlib", () => {
+  const fails = async (code: string, pattern: RegExp) => {
+    let error: unknown
+    try {
+      await exec(code)
+    } catch (e) {
+      error = e
+    }
+    expect(String(error)).toMatch(pattern)
+  }
+
+  test("$jsonSet refuses an index past the end of an array", async () => {
+    await fails("$let[a;$jsonParse[[1]]]$jsonSet[a;100000000;1]", /past the end/)
+    expect(await exec("$let[a;$jsonParse[[1]]]$jsonSet[a;1;2]$get[a]")).toBe("true[1,2]")
+  })
+
+  test("one call cannot build a huge string or array", async () => {
+    await fails("$repeat[ab;100000000]", /over the limit/)
+    await fails("$padStart[a;100000000]", /over the limit/)
+    await fails("$randomString[100000000]", /over the limit/)
+    await fails("$arrayCreate[a;100000000]", /over the limit/)
+    await fails("$bar[1;2;100000000]", /over the limit/)
+    expect(await exec("$repeat[ab;3]")).toBe("ababab")
+  })
+
+  test("$arrayUnique keeps first occurrences, loosely compared", async () => {
+    expect(await exec('$let[a;$jsonParse[[1,"1",2,1,3,"x","x"]]]$arrayUnique[a]')).toBe('[1,2,3,"x"]')
+  })
+
+  test("an explicit end of 0 means 0, not the end", async () => {
+    expect(await exec("$cropText[hello;0;0]|$cropArgs[a b c;0;0]")).toBe("|")
+    expect(await exec("$cropText[hello;1]")).toBe("ello")
+  })
+
+  test("$randomNumber with a max of 0", async () => {
+    for (let i = 0; i < 20; i++) {
+      const n = Number(await exec("$randomNumber[-10;0]"))
+      expect(n >= -10 && n < 0).toBe(true)
+    }
+  })
+
+  test("probing the filesystem is unsafe like reading it", () => {
+    expect(() => compile("$fileExists[/etc/passwd]$fileSize[/etc/passwd]", registry)).toThrow(/unsafe/)
+    expect(() => compile("$fileExists[/etc/passwd]", registry, { allowUnsafe: true })).not.toThrow()
+  })
+})
+
 describe("review fixes: discord", () => {
+  test("image arguments cannot read local files without allowUnsafe", async () => {
+    const { discord } = await start([{ name: "av", code: "$setBotAvatar[file:///etc/hostname]" }])
+    discord.message("!av")
+    await waitFor(() => discord.posts.length === 1)
+    expect(discord.posts[0]?.body.content).toBe("false")
+    expect(discord.requests.some((r) => r.path === "/users/@me")).toBe(false)
+  })
+
+  test("$callFunction rejects a non numeric number", async () => {
+    const { discord, errors } = await start([{ name: "c", code: "$callFunction[round;abc]" }])
+    discord.message("!c")
+    await waitFor(() => errors.length === 1)
+    expect(String(errors[0])).toContain("expects a number")
+  })
+
   test("prefix matching picks the longest prefix and cuts the original text", () => {
     expect(matchPrefix("!!ping", ["!", "!!"])).toBe("!!")
     expect(matchPrefix("İİ!ping", ["i̇i̇!"], true)).toBeUndefined()

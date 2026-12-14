@@ -60,7 +60,7 @@ export default defineModule({
       args: [arg.string(), arg.number(), arg.number().optional()],
       run: (ctx, key, start, end) => {
         const b = get(ctx, key)
-        return b ? new TextDecoder().decode(b.subarray(start, end || undefined)) : null
+        return b ? new TextDecoder().decode(b.subarray(start, end)) : null
       },
     }),
     defineFunction({

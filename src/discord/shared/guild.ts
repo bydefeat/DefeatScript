@@ -16,6 +16,7 @@ import type { Ctx, Value } from "@/core"
 import type { FileUpload } from "@/discord/container"
 import { auditReason, contextGuild, discord } from "@/discord/data"
 import { enums } from "@/discord/enums"
+import { dataURI } from "@/discord/shared/message"
 import { CDN, plain, snowflakeTime } from "@/discord/views"
 
 export type Guild = APIGuild & {
@@ -81,12 +82,8 @@ export const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) :
 export const cdn = (path: string, hash: string | null | undefined, size?: number, ext?: string) =>
   hash ? `${CDN}/${path}/${hash}.${ext || (hash.startsWith("a_") ? "gif" : "png")}?size=${size || 2048}` : null
 
-export const image = async (url: string | undefined) => {
-  if (!url) return null
-  const res = await fetch(url)
-  const type = res.headers.get("content-type") ?? "image/png"
-  return `data:${type};base64,${Buffer.from(await res.arrayBuffer()).toString("base64")}`
-}
+/** An image argument as a data URI, through loadFile's checks: only http(s) unless allowUnsafe (fetch reads file:// too). */
+export const image = async (ctx: Ctx, url: string | undefined) => (url ? dataURI(ctx, url) : null)
 
 export const parseDate = (text: string | undefined) => {
   if (!text) return undefined

@@ -2,6 +2,7 @@ import { arg, defineFunction, defineModule, type Lazy, type LazyExpr } from "@/c
 import { type Ctx, type MaybePromise, type Result, repeat, Signal, then } from "@/core/runtime/run"
 import { looseEquals, stringify, type Value } from "@/core/runtime/value"
 import { parseJSON } from "@/core/stdlib/json"
+import { MAX_ARRAY, sized } from "@/core/stdlib/limits"
 
 const SPLITS = "splits"
 const segmenter = new Intl.Segmenter()
@@ -116,6 +117,19 @@ const shuffle = (a: Value[]) => {
   }
 }
 
+/** First occurrences under looseEquals in one pass (looseEquals compares string forms, so a Set of them matches it). */
+const unique = (a: readonly Value[]): Value[] => {
+  const seen = new Set<string>()
+  const out: Value[] = []
+  for (const x of a) {
+    const key = stringify(x)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(x)
+  }
+  return out
+}
+
 export default defineModule({
   name: "array",
   functions: [
@@ -127,7 +141,7 @@ export default defineModule({
       run: (ctx, name, length) =>
         ctx.scope.set(
           name,
-          Array.from({ length: length || 0 }, () => null),
+          Array.from({ length: sized("$arrayCreate", length || 0, MAX_ARRAY) }, () => null),
         ),
     }),
     defineFunction({
@@ -262,7 +276,7 @@ export default defineModule({
       args: [arg.string(), arg.string().optional(), arg.number(), arg.number().optional()],
       run: (ctx, name, other, start, end) => {
         const a = list(ctx, name)
-        return a && output(ctx, other, a.slice(start, end || undefined))
+        return a && output(ctx, other, a.slice(start, end))
       },
     }),
     defineFunction({
@@ -270,14 +284,7 @@ export default defineModule({
       args: [arg.string(), arg.string().optional()],
       run: (ctx, name, other) => {
         const a = list(ctx, name)
-        return (
-          a &&
-          output(
-            ctx,
-            other,
-            a.filter((x, i) => a.findIndex((y) => looseEquals(x, y)) === i),
-          )
-        )
+        return a && output(ctx, other, unique(a))
       },
     }),
     defineFunction({

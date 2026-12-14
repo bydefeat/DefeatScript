@@ -23,6 +23,8 @@ const setPath = (v: Value | undefined, keys: string[], value: Value | undefined)
   const [key, ...rest] = keys as [string, ...string[]]
   const next = rest.length ? setPath(child(v, key), rest, value) : value
   if (Array.isArray(v) && /^\d+$/.test(key)) {
+    // an index past the end would make a sparse array that later copies fill in, one key can allocate gigabytes
+    if (Number(key) > v.length) throw new DefeatError(`Index ${key} is past the end of an array of ${v.length}`)
     const copy = [...v]
     if (next === undefined) copy.splice(Number(key), 1)
     else copy[Number(key)] = next

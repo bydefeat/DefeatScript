@@ -1,4 +1,5 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
+import { sized } from "@/core/stdlib/limits"
 
 const ALPHANUMERIC = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 const DISCORD_EPOCH = 1420070400000n
@@ -114,18 +115,14 @@ export default defineModule({
     defineFunction({
       name: "$cropArgs",
       args: [arg.string(), arg.number(), arg.number().optional()],
-      run: (_ctx, s, start, end) =>
-        s
-          .split(/ +/)
-          .slice(start, end || undefined)
-          .join(" "),
+      run: (_ctx, s, start, end) => s.split(/ +/).slice(start, end).join(" "),
     }),
     defineFunction({
       name: "$cropText",
       args: [arg.string(), arg.number(), arg.number().optional(), arg.string().optional()],
       run: (_ctx, s, start, end, ending) => {
-        const cropped = s.slice(start, end || undefined)
-        return ending && end && s.length > end ? cropped + ending : cropped
+        const cropped = s.slice(start, end)
+        return ending && end !== undefined && s.length > end ? cropped + ending : cropped
       },
     }),
     defineFunction({
@@ -146,24 +143,31 @@ export default defineModule({
     defineFunction({
       name: "$repeat",
       args: [arg.string(), arg.number()],
-      run: (_ctx, s, times) => s.repeat(Math.max(0, times)),
+      run: (_ctx, s, times) => {
+        const n = Math.max(0, Math.floor(times))
+        sized("$repeat", n * s.length)
+        return s.repeat(n)
+      },
     }),
     defineFunction({
       name: "$padStart",
       args: [arg.string(), arg.number(), arg.string().optional()],
-      run: (_ctx, s, length, fill) => s.padStart(length, fill || undefined),
+      run: (_ctx, s, length, fill) => s.padStart(sized("$padStart", length), fill || undefined),
     }),
     defineFunction({
       name: "$padEnd",
       args: [arg.string(), arg.number(), arg.string().optional()],
-      run: (_ctx, s, length, fill) => s.padEnd(length, fill || undefined),
+      run: (_ctx, s, length, fill) => s.padEnd(sized("$padEnd", length), fill || undefined),
     }),
     defineFunction({
       name: "$randomString",
       args: [arg.number(), arg.string().optional()],
       run: (_ctx, length, chars) => {
         const pool = [...(chars || ALPHANUMERIC)]
-        return Array.from({ length: Math.max(0, length) }, () => pool[Math.floor(Math.random() * pool.length)]).join("")
+        return Array.from(
+          { length: sized("$randomString", length) },
+          () => pool[Math.floor(Math.random() * pool.length)],
+        ).join("")
       },
     }),
     defineFunction({

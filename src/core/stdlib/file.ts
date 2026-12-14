@@ -6,11 +6,13 @@ import { arg, defineFunction, defineModule } from "@/core/define"
 const encoding = (e?: string) => (e || "utf8") as BufferEncoding
 
 const stat = (name: string, pick: (s: Stats) => number) =>
-  defineFunction({ name, args: [arg.string()], run: async (_ctx, p) => pick(await fs.stat(p)) })
+  defineFunction({ name, tier: "unsafe", args: [arg.string()], run: async (_ctx, p) => pick(await fs.stat(p)) })
 
 const is = (name: string, check: (s: Stats) => boolean, lstat = false) =>
   defineFunction({
     name,
+    // even probing paths tells a script about the host's filesystem, like reading it does
+    tier: "unsafe",
     args: [arg.string()],
     run: (_ctx, p) => (lstat ? fs.lstat(p) : fs.stat(p)).then(check, () => false),
   })

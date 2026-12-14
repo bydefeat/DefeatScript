@@ -80,7 +80,7 @@ export default defineModule({
       name: "$randomNumber",
       args: [arg.number(), arg.number().optional(), arg.bool().optional()],
       run: (_ctx, min, max, decimals) => {
-        const n = max ? Math.random() * (max - min) + min : Math.random() * min
+        const n = max !== undefined ? Math.random() * (max - min) + min : Math.random() * min
         return decimals ? n : Math.floor(n)
       },
     }),

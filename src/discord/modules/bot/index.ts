@@ -14,6 +14,7 @@ import type { DefeatClient } from "@/discord/client"
 import { loadCommands } from "@/discord/commands/loader"
 import { contextGuild, contextUser, discord } from "@/discord/data"
 import { syncCommands } from "@/discord/interactions"
+import { image } from "@/discord/shared/guild"
 import { CDN, snowflakeTime } from "@/discord/views"
 
 const apps = new WeakMap<DefeatClient, Promise<APIApplication>>()
@@ -47,21 +48,12 @@ const ok = (p: Promise<unknown>) =>
     () => false,
   )
 
-const dataURI = async (url: string | undefined) => {
-  if (!url) return null
-  if (url.startsWith("data:")) return url
-  const res = await fetch(url)
-  if (!res.ok) throw new DefeatError(`Could not fetch image ${url}`)
-  const type = res.headers.get("content-type") ?? "image/png"
-  return `data:${type};base64,${Buffer.from(await res.arrayBuffer()).toString("base64")}`
-}
-
 const editMe = (path: string, field: string) => (ctx: Ctx, url: string) =>
-  ok(dataURI(url).then((v) => discord(ctx).client.rest.request("PATCH", path, { [field]: v })))
+  ok(image(ctx, url).then((v) => discord(ctx).client.rest.request("PATCH", path, { [field]: v })))
 
-const editGuildMe = (field: string, image: boolean) => (ctx: Ctx, guild: string, value?: string) =>
+const editGuildMe = (field: string, isImage: boolean) => (ctx: Ctx, guild: string, value?: string) =>
   ok(
-    (image ? dataURI(value) : Promise.resolve(value ?? null)).then((v) =>
+    (isImage ? image(ctx, value) : Promise.resolve(value ?? null)).then((v) =>
       discord(ctx).client.rest.request("PATCH", `/guilds/${contextGuild(ctx, "$setBotGuild", guild)}/members/@me`, {
         [field]: v,
       }),

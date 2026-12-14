@@ -81,8 +81,20 @@ export default defineModule({
           throw new DefeatError(`$callFunction: ${fn.name} is unsafe and disabled (enable allowUnsafe to use it)`)
         const convert = (spec: Arg, v: string | undefined) => {
           if (v === undefined || (v === "" && spec.isOptional)) return undefined
-          if (spec.kind === "number") return Number(v)
+          if (spec.kind === "number") {
+            const n = Number(v)
+            if (v.trim() === "" || Number.isNaN(n))
+              throw new DefeatError(`$callFunction: ${fn.name} expects a number, got "${v}"`)
+            return n
+          }
           if (spec.kind === "bool") return v === "true"
+          if (spec.kind === "array") {
+            try {
+              const parsed: unknown = JSON.parse(v)
+              if (Array.isArray(parsed)) return parsed
+            } catch {}
+            throw new DefeatError(`$callFunction: ${fn.name} expects an array, got "${v}"`)
+          }
           if (spec.kind !== "enum") return v
           const found = matchEnum(spec.values ?? [], v)
           if (found === undefined)

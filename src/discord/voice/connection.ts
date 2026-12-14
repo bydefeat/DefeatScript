@@ -86,9 +86,12 @@ export class VoiceConnection {
   }
 
   join(channel: string, selfMute: boolean, selfDeaf: boolean, timeout = 15_000): Promise<void> {
-    this.pending?.reject(new DefeatError("voice join superseded by another join"))
+    // reject() also clears the old join's timer, which would otherwise destroy the newer connection
+    this.reject(new DefeatError("voice join superseded by another join"))
     return new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => this.destroy(new DefeatError("timed out connecting to voice")), timeout)
+      const timer = setTimeout(() => {
+        if (this.pending?.timer === timer) this.destroy(new DefeatError("timed out connecting to voice"))
+      }, timeout)
       this.pending = { channel, resolve, reject, timer }
       this.client.gatewaySend(4, {
         guild_id: this.guild,
@@ -216,6 +219,8 @@ export class VoiceConnection {
         })
     }
     ws.onmessage = (e) => {
+      // a replaced socket (heartbeat timeout, reconnect) must not drive the current session
+      if (this.ws !== ws) return
       try {
         if (typeof e.data === "string") return this.onPayload(JSON.parse(e.data) as VoicePayload)
         const data = new Uint8Array(e.data as ArrayBuffer)

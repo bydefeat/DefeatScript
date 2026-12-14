@@ -1,6 +1,7 @@
 import { arg, defineFunction, defineModule, type Lazy, type LazyExpr } from "@/core/define"
 import { type Ctx, type MaybePromise, type Result, repeat, Signal, then } from "@/core/runtime/run"
 import { stringify, type Value } from "@/core/runtime/value"
+import { sized } from "@/core/stdlib/limits"
 import { DefeatError } from "@/core/syntax/ast"
 
 const restoring = (body: () => MaybePromise<Result>, restore: () => void): MaybePromise<Result> => {
@@ -338,7 +339,7 @@ export default defineModule({
         bar(
           current,
           max,
-          len ?? 10,
+          sized("$bar", len ?? 10),
           fill ?? "█",
           empty ?? "▒",
           !trunc,
@@ -349,7 +350,7 @@ export default defineModule({
       name: "$advancedBar",
       args: [arg.number(), arg.number(), arg.number().optional(), arg.string().rest()],
       run: (_ctx, current, max, len, values) => {
-        const count = len || 10
+        const count = sized("$advancedBar", len || 10)
         const portion = max / count
         let out = ""
         for (let i = 0; i < count; i++, current -= portion) {

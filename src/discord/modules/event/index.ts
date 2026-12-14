@@ -39,7 +39,7 @@ export default defineModule({
           privacy_level: 2,
           scheduled_start_time: parseDate(start),
           scheduled_end_time: parseDate(end),
-          image: (await image(cover)) ?? undefined,
+          image: (await image(ctx, cover)) ?? undefined,
         }
         const res = await request<APIGuildScheduledEvent>(ctx, "POST", `/guilds/${guild}/scheduled-events`, body).catch(
           () => null,
@@ -67,7 +67,7 @@ export default defineModule({
           entity_type: entity(type),
           scheduled_start_time: parseDate(start),
           scheduled_end_time: parseDate(end),
-          image: (await image(cover)) ?? undefined,
+          image: (await image(ctx, cover)) ?? undefined,
         }
         return ok(request(ctx, "PATCH", `/guilds/${guild}/scheduled-events/${id}`, body))
       },
