@@ -135,40 +135,39 @@ const CALENDARS = [
   "Roc",
 ]
 
-const timers = {
-  timeout: new Map<string, ReturnType<typeof setTimeout>>(),
-  interval: new Map<string, ReturnType<typeof setInterval>>(),
-}
-
 const schedule = (kind: "timeout" | "interval") =>
   defineFunction({
     name: kind === "timeout" ? "$setTimeout" : "$setInterval",
     args: [arg.lazy(), arg.string().optional(), arg.string().optional()],
     run: (ctx, code: Lazy, time, name) => {
       const ms = time ? delay(time) : 0
+      const timers = ctx.timers
       const tick = async () => {
-        if (ctx.limits.signal?.aborted) return clear(kind, name, id)
-        if (kind === "timeout" && name) timers.timeout.delete(name)
-        ctx.steps = 0
+        const forget = () => {
+          timers.all.delete(id)
+          if (name && timers.named[kind].get(name) === id) timers.named[kind].delete(name)
+        }
+        if (ctx.limits.signal?.aborted) {
+          clearTimeout(id)
+          return forget()
+        }
+        if (kind === "timeout") forget()
+        // every tick gets a fresh context: its own step budget and scope, no interleaving with other ticks
+        const forked = ctx.fork()
         await Promise.resolve()
-          .then(code)
-          .catch(() => {})
+          .then(() => code(forked))
+          .catch((e) => ctx.onError?.(e))
       }
       const id = kind === "timeout" ? setTimeout(tick, ms) : setInterval(tick, Math.max(ms, 10))
+      timers.all.add(id)
       if (name) {
-        clear(kind, name)
-        timers[kind].set(name, id)
+        timers.clear(kind, name)
+        timers.named[kind].set(name, id)
       }
     },
   })
 
-const clear = (kind: "timeout" | "interval", name?: string, id?: ReturnType<typeof setTimeout>) => {
-  const timer = name ? timers[kind].get(name) : id
-  if (timer === undefined) return false
-  clearTimeout(timer)
-  if (name) timers[kind].delete(name)
-  return true
-}
+const clear = (ctx: Ctx, kind: "timeout" | "interval", name?: string) => ctx.timers.clear(kind, name)
 
 export default defineModule({
   name: "time",
@@ -320,7 +319,7 @@ export default defineModule({
     }),
     schedule("timeout"),
     schedule("interval"),
-    defineFunction({ name: "$clearTimeout", args: [arg.string()], run: (_ctx, name) => clear("timeout", name) }),
-    defineFunction({ name: "$clearInterval", args: [arg.string()], run: (_ctx, name) => clear("interval", name) }),
+    defineFunction({ name: "$clearTimeout", args: [arg.string()], run: (ctx, name) => clear(ctx, "timeout", name) }),
+    defineFunction({ name: "$clearInterval", args: [arg.string()], run: (ctx, name) => clear(ctx, "interval", name) }),
   ],
 })

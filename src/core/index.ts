@@ -24,6 +24,7 @@ export {
   type RunOptions,
   run,
   Signal,
+  Timers,
   then,
 } from "@/core/runtime/run"
 export { Scope } from "@/core/runtime/scope"

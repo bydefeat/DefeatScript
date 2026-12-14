@@ -20,9 +20,15 @@ export interface CompiledCommand {
 }
 
 export const matchPrefix = (content: string, prefixes: readonly string[], insensitive = false): string | undefined => {
-  const text = insensitive ? content.toLowerCase() : content
-  const found = prefixes.find((p) => text.startsWith(insensitive ? p.toLowerCase() : p))
-  return found === undefined ? undefined : content.slice(0, found.length)
+  // the longest prefix wins, so "!!" is not read as "!" followed by "!", and the match is cut from the
+  // original text by the prefix's own length (lowercasing can change a string's length, e.g. "İ")
+  let found: string | undefined
+  for (const p of prefixes) {
+    if (found !== undefined && p.length <= found.length) continue
+    const head = content.slice(0, p.length)
+    if (insensitive ? head.toLowerCase() === p.toLowerCase() : head === p) found = head
+  }
+  return found
 }
 
 export const splitCommand = (content: string, prefix: string): { name: string; args: string[] } => {

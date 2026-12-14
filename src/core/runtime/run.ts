@@ -37,10 +37,33 @@ export class Ctx {
   readonly limits: Limits
   readonly data: Record<string, unknown>
 
-  constructor(scope: Scope, limits: Limits, data: Record<string, unknown> = {}) {
+  readonly timers: Timers
+  readonly onError?: (error: unknown) => void
+
+  constructor(
+    scope: Scope,
+    limits: Limits,
+    data: Record<string, unknown> = {},
+    timers: Timers = globalTimers,
+    onError?: (error: unknown) => void,
+  ) {
     this.scope = scope
     this.limits = limits
     this.data = data
+    this.timers = timers
+    this.onError = onError
+  }
+
+  /**
+   * A context for code that runs detached from this one ($async, $setTimeout, $setInterval, $wsOn):
+   * its own step counter, depth and control flow state, bound to the scope that is current right now.
+   * Without it the detached code would read and write whichever scope the caller happened to be in
+   * (a $loop body, a local function) by the time it ran.
+   */
+  fork(): Ctx {
+    const c = new Ctx(this.scope, this.limits, this.data, this.timers, this.onError)
+    for (const [k, v] of this.functions) c.functions.set(k, v)
+    return c
   }
 
   step(span?: Span): void {
@@ -50,6 +73,31 @@ export class Ctx {
     if (this.limits.signal?.aborted) throw new DefeatError("Run aborted", span)
   }
 }
+
+/** Named and unnamed timers started by scripts, owned by whoever runs them so they can all be cleared. */
+export class Timers {
+  readonly named = { timeout: new Map<string, Timer>(), interval: new Map<string, Timer>() }
+  readonly all = new Set<Timer>()
+
+  clear(kind: "timeout" | "interval", name?: string, id?: Timer): boolean {
+    const timer = name ? this.named[kind].get(name) : id
+    if (timer === undefined) return false
+    clearTimeout(timer)
+    this.all.delete(timer)
+    if (name) this.named[kind].delete(name)
+    return true
+  }
+
+  clearAll(): void {
+    for (const t of this.all) clearTimeout(t)
+    this.all.clear()
+    this.named.timeout.clear()
+    this.named.interval.clear()
+  }
+}
+
+type Timer = ReturnType<typeof setTimeout>
+const globalTimers = new Timers()
 
 export function then<T, U>(v: MaybePromise<T>, f: (v: T) => MaybePromise<U>): MaybePromise<U> {
   return v instanceof Promise ? v.then(f) : f(v)
@@ -71,6 +119,10 @@ export interface Program {
 export interface RunOptions extends Partial<Limits> {
   scope?: Scope
   data?: Record<string, unknown>
+  /** Where $setTimeout/$setInterval register, defaults to one process wide registry. */
+  timers?: Timers
+  /** Receives errors from detached code ($async, timers) that has no caller to throw to. */
+  onError?: (error: unknown) => void
 }
 
 export function run(program: Program, options: RunOptions = {}): MaybePromise<string | null> {
@@ -78,6 +130,8 @@ export function run(program: Program, options: RunOptions = {}): MaybePromise<st
     options.scope ?? new Scope(),
     { maxSteps: options.maxSteps ?? 100_000, maxDepth: options.maxDepth ?? 100, signal: options.signal },
     options.data,
+    options.timers,
+    options.onError,
   )
   return then(program.code(ctx), (r) => {
     if (!(r instanceof Signal)) return stringify(r)

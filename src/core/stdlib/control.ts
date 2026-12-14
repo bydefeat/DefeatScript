@@ -264,7 +264,13 @@ export default defineModule({
     defineFunction({
       name: "$while",
       args: [arg.lazyExpr(), arg.lazy()],
-      run: (ctx, condition, body) => iterate(ctx, condition, body, () => {}),
+      run: (ctx, condition, body) =>
+        iterate(
+          ctx,
+          () => condition(),
+          body,
+          () => {},
+        ),
     }),
     defineFunction({ name: "$break", run: () => new Signal("break") }),
     defineFunction({ name: "$continue", run: () => new Signal("continue") }),
@@ -302,10 +308,11 @@ export default defineModule({
     defineFunction({
       name: "$async",
       args: [arg.lazy()],
-      run: (_ctx, body) => {
+      run: (ctx, body) => {
+        const forked = ctx.fork()
         Promise.resolve()
-          .then(body)
-          .catch(() => {})
+          .then(() => body(forked))
+          .catch((e) => ctx.onError?.(e))
         return ""
       },
     }),

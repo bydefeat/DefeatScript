@@ -4,8 +4,9 @@ import { DefeatError } from "@/core/syntax/ast"
 
 export type ArgKind = "string" | "number" | "bool" | "any" | "array" | "expr" | "lazy" | "lazyExpr" | "enum" | "source"
 
-export type Lazy = () => MaybePromise<Result>
-export type LazyExpr = () => MaybePromise<boolean | Signal>
+/** Runs the deferred code, on `ctx` when given (a forked context), otherwise on the caller's context. */
+export type Lazy = (ctx?: Ctx) => MaybePromise<Result>
+export type LazyExpr = (ctx?: Ctx) => MaybePromise<boolean | Signal>
 
 interface KindType {
   string: string

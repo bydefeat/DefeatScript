@@ -1,6 +1,6 @@
 import { type CheckOptions, check, matchEnum } from "@/core/check"
 import type { Arg, Registry } from "@/core/define"
-import { type Compiled, type Ctx, type MaybePromise, type Program, type Result, Signal, then } from "@/core/runtime/run"
+import { type Compiled, Ctx, type MaybePromise, type Program, type Result, Signal, then } from "@/core/runtime/run"
 import { looseEquals, stringify, truthy, type Value } from "@/core/runtime/value"
 import { type Call, DefeatError, type Expr, type Part } from "@/core/syntax/ast"
 import { parse, parseExpr } from "@/core/syntax/parser"
@@ -123,12 +123,12 @@ class Codegen {
     }
     if (spec.kind === "lazy") {
       const code = this.parts(parts)
-      return (ctx) => () => code(ctx)
+      return (ctx) => (forked?: Ctx) => code(forked instanceof Ctx ? forked : ctx)
     }
     if (spec.kind === "expr" || spec.kind === "lazyExpr") {
       const code = this.expr(parseExpr(parts, this.source))
       const evaluate = (ctx: Ctx) => then(code(ctx), (v) => (v instanceof Signal ? v : truthy(v)))
-      return spec.kind === "expr" ? evaluate : (ctx) => () => evaluate(ctx)
+      return spec.kind === "expr" ? evaluate : (ctx) => (forked?: Ctx) => evaluate(forked instanceof Ctx ? forked : ctx)
     }
     const only = parts[0]
     if (spec.kind === "any" && parts.length === 1 && only?.kind === "text") {
@@ -184,7 +184,10 @@ class Codegen {
         const v = e.quoted ? only.value : literal(only.value)
         return () => v
       }
-      return this.parts(e.parts)
+      const code = this.parts(e.parts)
+      if (!e.quoted) return code
+      // a quoted operand is always a string, even when it is a single $call
+      return (ctx) => then(code(ctx), (v) => (v instanceof Signal ? v : stringify(v)))
     }
     if (e.kind === "unary") {
       const operand = this.expr(e.operand)

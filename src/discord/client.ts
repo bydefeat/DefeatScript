@@ -6,7 +6,19 @@ import type {
   APIUser,
   GatewayReadyDispatchData,
 } from "discord-api-types/v10"
-import { type Ctx, compile, type FunctionDef, type Module, type Program, Registry, run, stdlib, then } from "@/core"
+import {
+  type Ctx,
+  compile,
+  type FunctionDef,
+  type Module,
+  type Program,
+  Registry,
+  type RunOptions,
+  run,
+  stdlib,
+  Timers,
+  then,
+} from "@/core"
 import { Cache } from "@/discord/cache"
 import { loadCommands } from "@/discord/commands/loader"
 import { type Command, type CompiledCommand, matchPrefix, splitCommand } from "@/discord/commands/prefix"
@@ -64,10 +76,13 @@ export class DefeatClient {
   readonly commands: CompiledCommand[] = []
   readonly listeners = new Set<DispatchListener>()
   private readonly timers = new Set<ReturnType<typeof setTimeout>>()
+  /** $setTimeout/$setInterval timers of this client's scripts, cleared by destroy() */
+  readonly scriptTimers = new Timers()
   private readonly customEvents: Set<string>
   private readonly prefixes: (string | Program)[]
   user?: APIUser
   readyAt?: number
+  private readyRan = false
   readonly options: ClientOptions
   readonly gateways: Gateway[] = []
 
@@ -100,6 +115,19 @@ export class DefeatClient {
   }
 
   addCommands(...commands: Command[]): this {
+    this.commands.push(...this.compileCommands(commands))
+    return this
+  }
+
+  /** Replaces every command loaded from files at once, keeping the old ones when any new one fails to compile. */
+  replaceFileCommands(commands: Command[]): void {
+    const compiled = this.compileCommands(commands)
+    const kept = this.commands.filter((x) => !x.command.path)
+    this.commands.splice(0, this.commands.length, ...kept, ...compiled)
+  }
+
+  private compileCommands(commands: Command[]): CompiledCommand[] {
+    const out: CompiledCommand[] = []
     for (const command of commands) {
       try {
         const type = command.type ?? "messageCreate"
@@ -108,13 +136,13 @@ export class DefeatClient {
           .filter((n) => n !== undefined)
           .map((n) => n.toLowerCase())
         const program = compile(command.code, this.registry, { allowUnsafe: this.options.allowUnsafe })
-        this.commands.push({ command, type, names, program })
+        out.push({ command, type, names, program })
       } catch (e) {
         const where = command.path ?? command.name ?? "command"
         throw new Error(`${where}: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
       }
     }
-    return this
+    return out
   }
 
   async login(): Promise<void> {
@@ -173,6 +201,17 @@ export class DefeatClient {
     stopSchedules(this)
     for (const t of this.timers) clearTimeout(t)
     this.timers.clear()
+    this.scriptTimers.clearAll()
+  }
+
+  /** Options every script run of this client shares: its timer registry, error reporting and time limit. */
+  runOptions(data: Record<string, unknown>): RunOptions {
+    return {
+      data,
+      timers: this.scriptTimers,
+      onError: (e) => this.report(e),
+      signal: this.options.timeout ? AbortSignal.timeout(this.options.timeout) : undefined,
+    }
   }
 
   private intents(): number {
@@ -217,15 +256,27 @@ export class DefeatClient {
   }
 
   private dispatch(event: string, data: unknown, shard = 0): void {
-    for (const listener of this.listeners) listener(event, data, shard)
     const old = this.cache.previous(event, data)
     const { derived, suppress } = this.cache.derive(event, data)
     this.cache.update(event, data)
+    // one broken listener (an extension) must not stop the cache or the other listeners and commands
+    for (const listener of this.listeners) {
+      try {
+        listener(event, data, shard)
+      } catch (e) {
+        this.report(e)
+      }
+    }
     for (const [name, payload, before] of derived) this.runAll(name, { args: [], event: payload, old: before })
     if (event === "READY") this.runAll("shardReady", { args: [], event: { shardId: shard } })
     const name = eventByDispatch.get(event)
     if (this.options.trackInvites && event === "GUILD_CREATE") this.track((data as { id: string }).id)
     if (!name || suppress) return
+    if (name === "clientReady") {
+      // READY comes once per shard and again after every re-identify, clientReady runs once when all are up
+      if (!this.readyAt || this.readyRan) return
+      this.readyRan = true
+    }
     if (name === "guildMemberAdd" && this.options.trackInvites) {
       const member = data as { guild_id: string; user: { id: string } }
       this.track(member.guild_id, member.user.id).finally(() => this.runAll(name, { args: [], event: data }))
@@ -258,19 +309,23 @@ export class DefeatClient {
       typeof p === "string"
         ? p
         : then(
-            run(p, { data: { client: this, container: new Container(), message, event: message, args: [] } }),
+            run(p, this.runOptions({ client: this, container: new Container(), message, event: message, args: [] })),
             (v) => v ?? "",
           ),
     )
     return all.some((p) => p instanceof Promise) ? Promise.all(all) : (all as string[])
   }
 
+  /** Whether options.restrictions let this user, in this guild, use the bot. */
+  allowed(user: string | undefined, guild: string | undefined): boolean {
+    const { userIDs, guildIDs } = this.options.restrictions ?? {}
+    if (userIDs && !(user && userIDs.includes(user))) return false
+    return !guildIDs || !!(guild && guildIDs.includes(guild))
+  }
+
   private onMessage(message: APIMessage, edited = false): void {
     if (message.author.id === this.user?.id) return
-    const { userIDs, guildIDs } = this.options.restrictions ?? {}
-    if (userIDs && !userIDs.includes(message.author.id)) return
-    const guild = (message as { guild_id?: string }).guild_id
-    if (guildIDs && !(guild && guildIDs.includes(guild))) return
+    if (!this.allowed(message.author.id, (message as { guild_id?: string }).guild_id)) return
     try {
       const routed = then(this.resolvePrefixes(message), (prefixes) =>
         this.route(message, prefixes.filter(Boolean), edited),
@@ -311,8 +366,7 @@ export class DefeatClient {
       unknown
     >
     try {
-      const signal = this.options.timeout ? AbortSignal.timeout(this.options.timeout) : undefined
-      const output = await run(c.program, { data: runData, signal })
+      const output = await run(c.program, this.runOptions(runData))
       const channel = container.channel ?? data.message?.channel_id ?? data.channel
       if (output === null || !channel) return
       container.content = output

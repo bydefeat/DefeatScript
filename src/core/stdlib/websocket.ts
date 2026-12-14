@@ -41,14 +41,15 @@ export default defineModule({
       args: [arg.number(), arg.string(), arg.lazy(), arg.string().rest()],
       run: (ctx, id, listener, callback, names) => {
         sockets.get(id)?.addEventListener(listener, async (event) => {
+          // each event runs on its own context, so overlapping events don't share one scope or step budget
+          const forked = ctx.fork()
           params(event).forEach((value, i) => {
             const name = names[i]
-            if (name) ctx.scope.set(name, value)
+            if (name) forked.scope.set(name, value)
           })
-          ctx.steps = 0
           await Promise.resolve()
-            .then(callback)
-            .catch(() => {})
+            .then(() => callback(forked))
+            .catch((e) => ctx.onError?.(e))
         })
       },
     }),

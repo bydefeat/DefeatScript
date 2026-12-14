@@ -48,10 +48,11 @@ export default defineModule({
       name: "$coroutine",
       tier: "unsafe",
       args: [arg.lazy()],
-      run: (_ctx, code) => {
+      run: (ctx, code) => {
+        const forked = ctx.fork()
         Promise.resolve()
-          .then(code)
-          .catch(() => {})
+          .then(() => code(forked))
+          .catch((e) => ctx.onError?.(e))
       },
     }),
     defineFunction({

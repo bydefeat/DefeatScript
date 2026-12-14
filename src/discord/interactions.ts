@@ -152,7 +152,7 @@ export async function send(ctx: Ctx): Promise<APIMessage | undefined> {
 async function execute(client: DefeatClient, program: Program, i: Interaction, command?: Command) {
   const data: DiscordData = { client, container: new Container(), interaction: i, event: i, args: [], command }
   try {
-    const output = await run(program, { data: data as unknown as Record<string, unknown> })
+    const output = await run(program, client.runOptions(data as unknown as Record<string, unknown>))
     if (output === null) return
     data.container.content = output
     await respond(client, i, data.container)
@@ -196,6 +196,7 @@ export function waitEvent<T>(
 export function handleInteraction(client: DefeatClient, raw: unknown): void {
   const i = raw as Interaction
   notify("INTERACTION_CREATE", i)
+  if (!client.allowed(i.member?.user?.id ?? i.user?.id, i.guild_id)) return
   if (i.type === 2 || i.type === 4) {
     const slash = findSlash(client, i.data)
     if (slash) void execute(client, slash.program, i)

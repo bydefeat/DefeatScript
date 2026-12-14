@@ -375,9 +375,7 @@ export default defineModule({
         const { client } = discord(ctx)
         if (typeof client.options.commands !== "string") return
         const loaded = await loadCommands(client.options.commands)
-        const kept = client.commands.filter((x) => !x.command.path)
-        client.commands.splice(0, client.commands.length, ...kept)
-        client.addCommands(...loaded)
+        client.replaceFileCommands(loaded)
       },
     }),
     defineFunction({
