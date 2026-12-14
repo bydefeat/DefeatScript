@@ -10,6 +10,7 @@ export {
   type FunctionDef,
   type FunctionSpec,
   type Lazy,
+  type LazyExpr,
   type Module,
   Registry,
   type Tier,

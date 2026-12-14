@@ -140,6 +140,41 @@ Buttons, select menus and modals run commands with `type: "interactionCreate"`. 
 
 Responses to one interaction run one after another, so two handlers never both send the first response. After `$defer` the "thinking…" message stays until something answers it, so `$async` code, timers and `$schedule` can reply later within the interaction token's 15 minutes.
 
+## Collectors and pagination
+
+A collector runs code for every matching event, for a while, without a command of its own:
+
+```
+$createComponentCollector[messageID;filter?;code;time;max?;end?]
+$createMessageCollector[channelID;filter?;code;time;max?;end?]
+```
+
+- `filter` is a condition checked on each event, in that event's context (`$customID`, `$authorID`, `$message`, ...). Leave it empty to take every event.
+- `code` runs once per collected event, as if a command ran for it: what it outputs is sent to the channel (messages) or answers the click (components). A click the code does not answer is acknowledged for you, so it never shows "This interaction failed".
+- It stops after `time`, or once `max` events were collected. `end` then runs once; `$collectedCount` and `$collectorEndReason` (`time`, `limit` or `stopped`) tell it why.
+- It returns its ID: `$stopCollector[id]` ends it at once.
+- Its code sees the variables where it was made, like `$setTimeout`. Each event gets its own step budget.
+- A message collector never collects the bot's own messages, so what its code sends cannot feed it.
+- Under `sandbox` a collector sees only its own guild's (or DM's) events, and its code runs as that guild. Each client, and under sandbox each guild, runs at most 100 collectors and paginators at once; `destroy()` stops them all without their end code.
+
+```
+$addActionRow$addButton[vote;Vote;Primary]Votes open for one minute
+$let[id;$createComponentCollector[$messageID;;$interactionReply[Counted!]$ephemeral;1m;;Votes: $collectedCount]]
+```
+
+`$paginate[time;page1;page2;...]` sends the first page with ⏮ ◀ `1/n` ▶ ⏭ buttons and turns pages on click for `time`. Each page is code, so a page can set embeds, fields and components of its own:
+
+```
+$paginate[5m;
+  $title[Rules 1/2]$description[Be kind];
+  $title[Rules 2/2]$description[No spam]
+]
+```
+
+- Only the user who ran the command can turn the pages. Anyone else gets a private note.
+- In an interaction it is the reply. Elsewhere it is a message in the current channel (or the one `$useChannel` picked).
+- When the time is up its buttons go grey.
+
 ## Custom functions
 
 ```ts
@@ -245,7 +280,7 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
   - Channels named in a request body must be that guild's too: a reply or forward's `message_reference`, a voice move's or stage's `channel_id`, and a follow's `webhook_channel_id`.
   - DM channels take only a new message, typing and a look at the channel. Another guild's scripts cannot read a user's DM history with the bot, or edit or delete the bot's messages there.
   - The cache shows only that guild: `$guildCount`, `$guildNames`, `$botCount`, channel, user and emoji lookups, and so on.
-  - Each DM channel is a tenant of its own. `$awaitMessage`, `$awaitComponent` and `$awaitModalSubmit` only see events of the script's own guild, or of its own DM.
+  - Each DM channel is a tenant of its own. `$awaitMessage`, `$awaitComponent`, `$awaitModalSubmit`, collectors and `$paginate` only see events of the script's own guild, or of its own DM.
   - Timers and sockets are kept per guild (and per DM), and invites are checked to belong to the guild before they are deleted.
   - Guild arguments that name another guild are refused.
   - Stored variables are kept per guild, and DefeatDB data is too.

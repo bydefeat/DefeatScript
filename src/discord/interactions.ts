@@ -219,39 +219,58 @@ export function notify(client: DefeatClient, event: string, data: unknown): void
   if (waiters) for (const w of [...waiters]) w(event, data)
 }
 
+/**
+ * Calls fn with every `event` of this client until the returned function is called, or the client is
+ * destroyed (fn then gets nothing: `undefined`, once). Events arrive in the gateway's context, so fn runs
+ * as the script that listens, and under sandbox only ever sees events of that script's own guild (or its
+ * own DM). One event is handled at a time, in order.
+ */
+export function listen<T>(
+  client: DefeatClient,
+  event: string,
+  fn: (data: T | undefined) => MaybePromise<unknown>,
+): () => void {
+  const waiters = waitersOf(client)
+  const tenant = currentTenant()
+  const run = (d: T | undefined) => (tenant ? withTenant(tenant, () => fn(d)) : fn(d))
+  let queue: Promise<unknown> = Promise.resolve()
+  const stop = () => {
+    waiters.delete(waiter)
+  }
+  const waiter: Waiter = (e, d) => {
+    if (e === STOP) {
+      stop()
+      queue = queue.then(() => run(undefined)).catch(() => {})
+      return
+    }
+    if (e !== event) return
+    const where = d as { guild_id?: string; channel_id?: string } | null
+    if (tenant && (where?.guild_id ?? undefined) !== tenant.guild) return
+    if (tenant?.dm && where?.channel_id !== tenant.dm) return
+    queue = queue.then(() => (waiters.has(waiter) ? run(d as T) : undefined)).catch(() => {})
+  }
+  waiters.add(waiter)
+  return stop
+}
+
 export function waitEvent<T>(
   client: DefeatClient,
   event: string,
   test: (data: T) => MaybePromise<boolean>,
   ms: number,
 ): Promise<T | undefined> {
-  const waiters = waitersOf(client)
-  // events arrive in the gateway's context: the filter must run as the script that waits, and under
-  // sandbox it only ever sees events of that script's own guild (or its DMs, in a DM)
-  const tenant = currentTenant()
-  const check = (d: T) => (tenant ? withTenant(tenant, () => test(d)) : test(d))
   return new Promise((resolve) => {
-    let queue = Promise.resolve()
     const done = (value?: T) => {
-      waiters.delete(waiter)
+      stop()
       clearTimeout(timer)
       resolve(value)
     }
-    const waiter: Waiter = (e, d) => {
-      if (e === STOP) return done()
-      if (e !== event) return
-      const where = d as { guild_id?: string; channel_id?: string } | null
-      if (tenant && (where?.guild_id ?? undefined) !== tenant.guild) return
-      if (tenant?.dm && where?.channel_id !== tenant.dm) return
-      queue = queue
-        .then(async () => {
-          if (waiters.has(waiter) && (await check(d as T))) done(d as T)
-        })
-        .catch(() => {})
-    }
+    const stop = listen<T>(client, event, async (d) => {
+      if (d === undefined) return done()
+      if (await test(d)) done(d)
+    })
     // timers overflow past 2^31-1 ms (about 24.8 days) and would fire at once
     const timer = setTimeout(done, Math.max(0, Math.min(ms, 2 ** 31 - 1)))
-    waiters.add(waiter)
   })
 }
 

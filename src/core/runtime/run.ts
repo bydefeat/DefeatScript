@@ -117,9 +117,9 @@ export class Ctx {
    * happened to be in (a $loop body, a local function) by the time it ran, and an interval would die
    * with the deadline of the run that started it.
    */
-  fork(options: { scope?: Scope; shareSteps?: boolean } = {}): Ctx {
+  fork(options: { scope?: Scope; shareSteps?: boolean; data?: Record<string, unknown> } = {}): Ctx {
     const limits = { ...this.limits, signal: deadline(this.env.cancel, this.env.timeout) }
-    const c = new Ctx(options.scope ?? this.scope, limits, this.data, this.env)
+    const c = new Ctx(options.scope ?? this.scope, limits, options.data ?? this.data, this.env)
     for (const [k, v] of this.functions) c.functions.set(k, v)
     // code started without waiting runs right after its caller, before any timer could fire: it
     // takes its steps from the same budget, or a loop of $async would freeze the bot a step limit
@@ -148,10 +148,12 @@ type Timer = ReturnType<typeof setTimeout>
 /** Named and unnamed timers and the sockets started by scripts, owned by whoever runs them so they can all be stopped. */
 export class Resources {
   /** How many timers and sockets one owner (a client, a sandboxed guild) may have running at once */
-  static limits = { timers: 1000, sockets: 50 }
+  static limits = { timers: 1000, sockets: 50, collectors: 100 }
   readonly named = { timeout: new Map<string, Timer>(), interval: new Map<string, Timer>() }
   readonly all = new Set<Timer>()
   readonly sockets = new Map<string, WebSocket>()
+  /** Running collectors by ID, each with what stops it without running its end code */
+  readonly collectors = new Map<string, (reason?: string) => void>()
 
   clear(kind: "timeout" | "interval", name?: string, id?: Timer): boolean {
     const timer = name ? this.named[kind].get(name) : id
@@ -171,6 +173,8 @@ export class Resources {
   }
 
   clearAll(): void {
+    for (const stop of [...this.collectors.values()]) stop()
+    this.collectors.clear()
     for (const t of this.all) clearTimeout(t)
     this.all.clear()
     this.named.timeout.clear()

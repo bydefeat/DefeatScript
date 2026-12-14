@@ -2,6 +2,7 @@ import audit from "@/discord/modules/audit"
 import automod from "@/discord/modules/automod"
 import bot from "@/discord/modules/bot"
 import channel from "@/discord/modules/channel"
+import collector from "@/discord/modules/collector"
 import command from "@/discord/modules/command"
 import component from "@/discord/modules/component"
 import cooldown from "@/discord/modules/cooldown"
@@ -35,6 +36,7 @@ export const builtinModules = [
   automod,
   bot,
   channel,
+  collector,
   command,
   component,
   cooldown,
