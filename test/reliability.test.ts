@@ -84,8 +84,8 @@ describe("REST reliability", () => {
     })
     const rest = new Rest("t", api)
     rest.timeout = 40
-    // 5 KB at 50 KB/s adds 100 ms
-    const files = [{ name: "a.bin", data: new Uint8Array(5000) }]
+    // 25 KB at 50 KB/s adds 500 ms, far more than the 80 ms the server takes
+    const files = [{ name: "a.bin", data: new Uint8Array(25_000) }]
     expect(await rest.request("POST", "/channels/1/messages", {}, undefined, files as never)).toEqual({ id: "1" })
   })
 
