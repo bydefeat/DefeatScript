@@ -63,6 +63,7 @@ export class DefeatClient {
   readonly cache = new Cache()
   readonly commands: CompiledCommand[] = []
   readonly listeners = new Set<DispatchListener>()
+  private readonly timers = new Set<ReturnType<typeof setTimeout>>()
   private readonly customEvents: Set<string>
   private readonly prefixes: (string | Program)[]
   user?: APIUser
@@ -170,6 +171,8 @@ export class DefeatClient {
   destroy(): void {
     for (const g of this.gateways.splice(0)) g.destroy()
     stopSchedules(this)
+    for (const t of this.timers) clearTimeout(t)
+    this.timers.clear()
   }
 
   private intents(): number {
@@ -192,6 +195,7 @@ export class DefeatClient {
     const cached = this.cache.users.get(id)
     if (cached) return cached
     const user = await this.rest.request<APIUser>("GET", `/users/${id}`)
+    if (this.cache.users.size >= 10_000) this.cache.users.delete(this.cache.users.keys().next().value as string)
     this.cache.users.set(id, user)
     return user
   }
@@ -321,11 +325,13 @@ export class DefeatClient {
         undefined,
         container.files,
       )
-      if (container.deleteIn !== undefined)
-        setTimeout(
-          () => this.rest.request("DELETE", `/channels/${channel}/messages/${sent.id}`).catch(() => {}),
-          container.deleteIn,
-        )
+      if (container.deleteIn !== undefined) {
+        const timer = setTimeout(() => {
+          this.timers.delete(timer)
+          this.rest.request("DELETE", `/channels/${channel}/messages/${sent.id}`).catch(() => {})
+        }, container.deleteIn)
+        this.timers.add(timer)
+      }
     } catch (e) {
       if (runData.disableConsoleErrors) return
       if (report) this.report(e)

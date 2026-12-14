@@ -138,3 +138,20 @@ test("embeds with only cleared fields count as empty, v2 messages omit content a
   const v2 = await reply(discord, "!v")
   expect([v2?.content, v2?.embeds, v2?.flags]).toEqual([undefined, undefined, 32768])
 })
+
+test("destroy clears pending $deleteIn timers, the user cache stays bounded", async () => {
+  const { discord, client } = await start([{ name: "d", code: "bye$deleteIn[1m]" }])
+  expect((await reply(discord, "!d"))?.content).toBe("bye")
+  const timers = (client as unknown as { timers: Set<unknown> }).timers
+  expect(timers.size).toBe(1)
+  client.destroy()
+  expect(timers.size).toBe(0)
+  for (let i = 0; i < 10_000; i++) client.cache.users.set(String(i), { id: String(i) } as never)
+  client.rest.request = (() => Promise.resolve({ id: "x" })) as typeof client.rest.request
+  await client.fetchUser("x")
+  expect([client.cache.users.size, client.cache.users.has("0"), client.cache.users.has("x")]).toEqual([
+    10_000,
+    false,
+    true,
+  ])
+})
