@@ -68,7 +68,7 @@ A command has these fields:
 | `name` | The prefix command name. |
 | `aliases` | Other names for the same command. |
 | `code` | The script. |
-| `type` | An event name instead of a prefix command, such as `messageCreate` (the default), `guildMemberAdd`, `interactionCreate` or `ready`. The client asks Discord only for the intents its commands need. |
+| `type` | An event name instead of a prefix command, such as `messageCreate` (the default), `guildMemberAdd`, `interactionCreate` or `clientReady`. The client asks Discord only for the intents its commands need. |
 | `allowBots` | Let messages from bots run this command. |
 | `guildOnly` | Ignore the command in DMs. |
 | `respondOnEdit` | Run the command again when its message is edited. |
