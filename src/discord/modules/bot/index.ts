@@ -143,7 +143,7 @@ export default defineModule({
     }),
     appField("$botCustomInvite", (a) => a.custom_install_url),
     appField("$botDescription", (a) => a.description),
-    defineFunction({ name: "$botDestroy", run: (ctx) => discord(ctx).client.destroy() }),
+    defineFunction({ name: "$botDestroy", tier: "admin", run: (ctx) => discord(ctx).client.destroy() }),
     defineFunction({ name: "$botID", run: (ctx) => discord(ctx).client.user?.id ?? null }),
     defineFunction({
       name: "$botInvite",
@@ -166,6 +166,7 @@ export default defineModule({
     }),
     defineFunction({
       name: "$botMutualGuilds",
+      tier: "admin",
       brackets: false,
       args: [arg.string(), arg.string().optional()],
       run: async (ctx, user, sep) => {
@@ -258,6 +259,7 @@ export default defineModule({
     appField("$botWebhookURL", (a) => a.event_webhooks_url),
     defineFunction({
       name: "$deleteGlobalApplicationCommands",
+      tier: "admin",
       run: (ctx) => ok(discord(ctx).client.rest.request("PUT", commandsPath(ctx), [])),
     }),
     defineFunction({ name: "$extensionVersion", args: [arg.string()], run: () => null }),
@@ -278,10 +280,11 @@ export default defineModule({
       },
     }),
     defineFunction({ name: "$ping", run: (ctx) => discord(ctx).client.ping }),
-    defineFunction({ name: "$setBotAvatar", args: [arg.string()], run: editMe("/users/@me", "avatar") }),
-    defineFunction({ name: "$setBotBanner", args: [arg.string()], run: editMe("/users/@me", "banner") }),
+    defineFunction({ name: "$setBotAvatar", tier: "admin", args: [arg.string()], run: editMe("/users/@me", "avatar") }),
+    defineFunction({ name: "$setBotBanner", tier: "admin", args: [arg.string()], run: editMe("/users/@me", "banner") }),
     defineFunction({
       name: "$setBotDescription",
+      tier: "admin",
       args: [arg.string()],
       run: (ctx, description) => editApp(ctx, { description }),
     }),
@@ -302,16 +305,19 @@ export default defineModule({
     }),
     defineFunction({
       name: "$setBotName",
+      tier: "admin",
       args: [arg.string()],
       run: (ctx, username) => ok(discord(ctx).client.rest.request("PATCH", "/users/@me", { username })),
     }),
     defineFunction({
       name: "$setBotTags",
+      tier: "admin",
       args: [arg.string().rest()],
       run: (ctx, tags) => editApp(ctx, { tags: tags.filter((t) => t.trim() !== "") }),
     }),
     defineFunction({
       name: "$setStatus",
+      tier: "admin",
       args: [arg.string(), arg.enum(ACTIVITIES), arg.string(), arg.string().optional(), arg.string().optional()],
       run: (ctx, status, type, name, state, url) => {
         const custom = type === "Custom"
@@ -357,12 +363,14 @@ export default defineModule({
     }),
     defineFunction({
       name: "$updateApplicationCommands",
+      tier: "admin",
       run: async (ctx) => {
         await syncCommands(discord(ctx).client)
       },
     }),
     defineFunction({
       name: "$updateCommands",
+      tier: "admin",
       run: async (ctx) => {
         const { client } = discord(ctx)
         if (typeof client.options.commands !== "string") return

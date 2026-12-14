@@ -13,6 +13,7 @@ export default defineModule({
     defineFunction({ name: "$cpuSpeed", run: () => os.cpus()[0]?.speed }),
     defineFunction({
       name: "$networkCardIPs",
+      tier: "admin",
       brackets: false,
       args: [arg.string()],
       run: (_ctx, sep) =>
@@ -22,6 +23,7 @@ export default defineModule({
     }),
     defineFunction({
       name: "$networkCardNames",
+      tier: "admin",
       brackets: false,
       args: [arg.string()],
       run: (_ctx, sep) =>

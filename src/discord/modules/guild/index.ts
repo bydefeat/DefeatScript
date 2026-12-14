@@ -500,6 +500,7 @@ export default defineModule({
     }),
     defineFunction({
       name: "$createGuild",
+      tier: "admin",
       args: [arg.string(), arg.string().optional(), arg.string().optional()],
       run: async (ctx, name, url, code) => {
         const body = { name, icon: (await image(ctx, url)) ?? undefined }

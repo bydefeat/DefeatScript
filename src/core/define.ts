@@ -70,7 +70,8 @@ type ArgValue<A> =
 
 export type ArgValues<A extends readonly Arg[]> = { -readonly [I in keyof A]: ArgValue<A[I]> }
 
-export type Tier = "safe" | "unsafe"
+/** safe: anyone; unsafe: needs allowUnsafe (host access); admin: acts on the whole bot, refused under sandbox */
+export type Tier = "safe" | "unsafe" | "admin"
 
 export interface FunctionSpec<A extends readonly Arg[]> {
   name: string

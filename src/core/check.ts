@@ -4,6 +4,8 @@ import { parseExpr } from "@/core/syntax/parser"
 
 export interface CheckOptions {
   allowUnsafe?: boolean
+  /** Refuse admin functions, which act on the whole bot rather than the guild a script runs for. */
+  sandbox?: boolean
 }
 
 export function check(ast: Part[], registry: Registry, source: string, options: CheckOptions = {}): DefeatError[] {
@@ -25,6 +27,9 @@ export function check(ast: Part[], registry: Registry, source: string, options: 
     }
     if (def.tier === "unsafe" && !options.allowUnsafe) {
       report(`${c.name} is unsafe and disabled (enable allowUnsafe to use it)`, c)
+    }
+    if (def.tier === "admin" && options.sandbox) {
+      report(`${c.name} acts on the whole bot and is disabled in sandbox mode`, c)
     }
     if (def.ignoreArgs) return
 

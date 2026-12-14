@@ -23,6 +23,8 @@ export class Rest {
   private readonly queues = new Map<string, Promise<unknown>>()
   private readonly buckets = new Map<string, number>()
   private globalUntil = 0
+  /** Checked before every request is queued; a rejection is the request's error (the sandbox uses it). */
+  guard?: (method: string, path: string) => void | Promise<void>
 
   constructor(token: string, api = "https://discord.com/api/v10") {
     this.token = token
@@ -38,6 +40,23 @@ export class Rest {
   ): Promise<T> {
     if (/[#\\]|\?.*\/|(^|\/)(\.|%2e){1,2}(\/|\?|$)/i.test(path))
       return Promise.reject(new Error(`Invalid Discord API path: ${path}`))
+    let guarded: void | Promise<void>
+    try {
+      guarded = this.guard?.(method, path)
+    } catch (e) {
+      return Promise.reject(e)
+    }
+    if (guarded instanceof Promise) return guarded.then(() => this.enqueue<T>(method, path, body, headers, files))
+    return this.enqueue<T>(method, path, body, headers, files)
+  }
+
+  private enqueue<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers?: Record<string, string>,
+    files?: FileUpload[],
+  ): Promise<T> {
     const key = routeKey(method, path)
     const previous = this.queues.get(key) ?? Promise.resolve()
     const next = previous.then(

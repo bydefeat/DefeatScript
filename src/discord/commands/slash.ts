@@ -48,7 +48,7 @@ async function loadDir(client: DefeatClient, dir: string, root: Branch | undefin
       const leaf: Leaf = {
         kind: "leaf",
         command,
-        program: compile(command.code ?? "", client.registry, { allowUnsafe: client.options.allowUnsafe }),
+        program: compile(command.code ?? "", client.registry, client.compileOptions),
       }
       ;(command.independent ? top : branch).children.set(command.data.name, leaf)
     }

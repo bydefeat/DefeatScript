@@ -77,8 +77,10 @@ export default defineModule({
         const { client } = discord(ctx)
         const fn = client.registry.get(name.startsWith("$") ? name : `$${name}`)
         if (!fn) throw new DefeatError(`$callFunction: unknown function "${name}"`)
-        if (fn.tier === "unsafe" && !client.options.allowUnsafe)
+        if (fn.tier === "unsafe" && !client.compileOptions.allowUnsafe)
           throw new DefeatError(`$callFunction: ${fn.name} is unsafe and disabled (enable allowUnsafe to use it)`)
+        if (fn.tier === "admin" && client.options.sandbox)
+          throw new DefeatError(`$callFunction: ${fn.name} acts on the whole bot and is disabled in sandbox mode`)
         const convert = (spec: Arg, v: string | undefined) => {
           if (v === undefined || (v === "" && spec.isOptional)) return undefined
           if (spec.kind === "number") {

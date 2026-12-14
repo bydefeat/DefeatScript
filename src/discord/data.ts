@@ -4,6 +4,7 @@ import { DefeatError } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import type { Command } from "@/discord/commands/prefix"
 import type { Container } from "@/discord/container"
+import { checkGuild, currentTenant } from "@/discord/sandbox"
 
 export interface DiscordData {
   client: DefeatClient
@@ -37,6 +38,9 @@ export const contextGuild = (ctx: Ctx, fn: string, id?: string): string => {
   const guild =
     id || field(ctx, "guild_id") || (discord(ctx).event as { guild?: { id?: string } } | undefined)?.guild?.id
   if (!guild) throw new DefeatError(`${fn} needs a guild, pass a guild ID or use it inside a server`)
+  // under sandbox a script reads and changes only the guild it runs for, variables of other guilds included
+  const tenant = discord(ctx).client.options.sandbox ? currentTenant() : undefined
+  if (tenant) checkGuild(tenant, guild)
   return guild
 }
 

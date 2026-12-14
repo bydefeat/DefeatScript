@@ -1,0 +1,130 @@
+import { describe, expect, test } from "bun:test"
+import { DefeatClient } from "@/discord"
+import { checkRequest } from "@/discord/sandbox"
+import { start, waitFor } from "@/test/harness"
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+// the fake gateway's messages come from guild 400, channel 200
+const sandboxed = (code: string, extra = {}) =>
+  start([{ name: "t", code }], { sandbox: true, ...extra }).then(async (s) => {
+    s.discord.dispatch("GUILD_CREATE", {
+      id: "400",
+      name: "Home",
+      roles: [],
+      members: [],
+      channels: [{ id: "200", name: "general", type: 0, guild_id: "400" }],
+    })
+    s.discord.dispatch("GUILD_CREATE", {
+      id: "401",
+      name: "Other",
+      roles: [],
+      members: [],
+      channels: [{ id: "201", name: "other", type: 0, guild_id: "401" }],
+    })
+    await waitFor(() => s.client.cache.guilds.size === 2)
+    return s
+  })
+
+describe("sandbox", () => {
+  test("a script acts on its own guild and not on another", async () => {
+    const { discord, errors } = await sandboxed("$ban[$guildID;5]$ban[401;5]")
+    discord.message("!t")
+    await waitFor(() => errors.length === 1)
+    expect(String(errors[0])).toContain("outside this script's sandbox")
+    expect(discord.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["PUT /guilds/400/bans/5"])
+  })
+
+  test("messages go to the guild's own channels and DMs, not to another guild's", async () => {
+    const { discord, errors } = await sandboxed("$sendMessage[200;mine]$sendMessage[201;theirs]")
+    discord.message("!t")
+    await waitFor(() => errors.length === 1)
+    expect(String(errors[0])).toContain("/channels/201/messages")
+    expect(discord.posts.map((p) => `${p.channel}:${p.body.content}`)).toEqual(["200:mine"])
+  })
+
+  test("guild arguments of other guilds are refused before anything is sent or read", async () => {
+    const { discord, errors } = await sandboxed("$setGuildVar[k;1;401]")
+    discord.message("!t")
+    await waitFor(() => errors.length === 1)
+    expect(String(errors[0])).toContain("Guild 401")
+  })
+
+  test("each guild has its own variables, global ones included", async () => {
+    const { discord, client } = await sandboxed("$setGlobalVar[coins;5]$setUserVar[xp;9]ok")
+    discord.message("!t")
+    await waitFor(() => discord.posts.length === 1)
+    // outside the sandbox (the bot owner's view) the values live under the guild's prefix
+    expect(await client.baseStore.get("var:global:global:coins")).toBeUndefined()
+    expect(await client.baseStore.get("tenant:400:var:global:global:coins")).toBe(5)
+    expect(await client.baseStore.get("tenant:400:var:user:300:xp")).toBe(9)
+  })
+
+  test("detached code keeps the sandbox of the run that started it", async () => {
+    const { discord, errors } = await sandboxed("$async[$wait[5ms]$ban[401;5]]$setTimeout[$ban[401;6];5ms]ok")
+    discord.message("!t")
+    await waitFor(() => errors.length === 2)
+    for (const e of errors) expect(String(e)).toContain("Guild 401")
+    expect(discord.requests.filter((r) => r.path.includes("/bans/"))).toHaveLength(0)
+  })
+
+  test("admin and unsafe functions are refused at compile time, even with allowUnsafe", () => {
+    for (const code of ["$botDestroy", "$setStatus[online;playing;x]", "$updateCommands", "$exec[ls]"])
+      expect(
+        () => new DefeatClient({ token: "t", sandbox: true, allowUnsafe: true, commands: [{ name: "x", code }] }),
+      ).toThrow(/disabled/)
+    expect(() => new DefeatClient({ token: "t", commands: [{ name: "x", code: "$botDestroy" }] })).not.toThrow()
+  })
+
+  test("$callFunction cannot reach admin functions either", async () => {
+    const { discord, errors } = await sandboxed("$callFunction[botDestroy]")
+    discord.message("!t")
+    await waitFor(() => errors.length === 1)
+    expect(String(errors[0])).toContain("sandbox")
+  })
+
+  test("route rules", async () => {
+    const client = new DefeatClient({ token: "t", sandbox: true })
+    client.cache.channels.set("200", { id: "200", type: 0, guild_id: "400" } as never)
+    client.cache.channels.set("9", { id: "9", type: 1 } as never)
+    const home = { guild: "400" }
+    const ok = async (method: string, path: string) => {
+      await checkRequest(client, home, method, path)
+      return true
+    }
+    const refused = async (method: string, path: string) => {
+      try {
+        await checkRequest(client, home, method, path)
+      } catch {
+        return true
+      }
+      return false
+    }
+    expect(await ok("PATCH", "/guilds/400/members/5")).toBe(true)
+    expect(await ok("POST", "/channels/200/messages")).toBe(true)
+    expect(await ok("POST", "/channels/9/messages")).toBe(true) // a DM channel
+    expect(await ok("POST", "/interactions/1/tok/callback")).toBe(true)
+    expect(await ok("PATCH", "/webhooks/1/tok/messages/@original")).toBe(true)
+    expect(await ok("GET", "/users/5")).toBe(true)
+    expect(await ok("PUT", "/applications/1/guilds/400/commands")).toBe(true)
+    for (const [m, p] of [
+      ["PATCH", "/guilds/401"],
+      ["PATCH", "/users/@me"],
+      ["GET", "/users/@me/guilds"],
+      ["PUT", "/applications/1/commands"],
+      ["POST", "/guilds"],
+      ["DELETE", "/users/@me/guilds/401"],
+      ["DELETE", "/invites/abc"],
+    ])
+      expect(await refused(m as string, p as string)).toBe(true)
+    client.destroy()
+  })
+
+  test("without sandbox nothing changes", async () => {
+    const { discord } = await start([{ name: "t", code: "$ban[401;5]ok" }])
+    discord.message("!t")
+    await waitFor(() => discord.posts.length === 1)
+    await sleep(10)
+    expect(discord.requests.some((r) => r.path === "/guilds/401/bans/5")).toBe(true)
+  })
+})

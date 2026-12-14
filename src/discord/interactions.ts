@@ -1,5 +1,5 @@
 import type { APIMessage, APIUser } from "discord-api-types/v10"
-import { type Ctx, type MaybePromise, type Program, run } from "@/core"
+import type { Ctx, MaybePromise, Program } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import type { Command } from "@/discord/commands/prefix"
 import { findSlash, hasSlashCommands, loadSlashCommands, slashJSON } from "@/discord/commands/slash"
@@ -152,7 +152,7 @@ export async function send(ctx: Ctx): Promise<APIMessage | undefined> {
 async function execute(client: DefeatClient, program: Program, i: Interaction, command?: Command) {
   const data: DiscordData = { client, container: new Container(), interaction: i, event: i, args: [], command }
   try {
-    const output = await run(program, client.runOptions(data as unknown as Record<string, unknown>))
+    const output = await client.runScript(program, data as unknown as Record<string, unknown>)
     if (output === null) return
     data.container.content = output
     await respond(client, i, data.container)

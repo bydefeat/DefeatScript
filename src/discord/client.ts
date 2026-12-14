@@ -7,10 +7,12 @@ import type {
   GatewayReadyDispatchData,
 } from "discord-api-types/v10"
 import {
+  type CompileOptions,
   type Ctx,
   compile,
   defaultNet,
   type FunctionDef,
+  type MaybePromise,
   type Module,
   type NetPolicy,
   type Program,
@@ -31,6 +33,7 @@ import { Gateway } from "@/discord/gateway"
 import { handleInteraction, notify, syncCommands } from "@/discord/interactions"
 import { builtinModules } from "@/discord/modules"
 import { Rest } from "@/discord/rest"
+import { checkGateway, checkRequest, currentTenant, tenantStore, withTenant } from "@/discord/sandbox"
 import { startSchedules, stopSchedules } from "@/discord/schedule"
 import { trackInvites } from "@/discord/shared/invite"
 import { snowflakeTime } from "@/discord/views"
@@ -42,6 +45,16 @@ export interface Extension {
   events?: string[]
   store?: Store
   setup?: (client: DefeatClient) => void | Promise<void>
+}
+
+/** The guild an event belongs to: its message's, the event's own, or its guild object's. */
+const guildOf = (data: Record<string, unknown>): string | undefined => {
+  for (const source of [data.message, data.interaction, data.event]) {
+    const s = source as { guild_id?: unknown; guild?: { id?: unknown } } | undefined
+    const id = s?.guild_id ?? s?.guild?.id
+    if (typeof id === "string") return id
+  }
+  return undefined
 }
 
 export const defineExtension = (extension: Extension): Extension => extension
@@ -59,6 +72,13 @@ export interface ClientOptions {
    * URLs). Off by default: a script could otherwise read cloud metadata or the host's own services.
    */
   allowPrivateNetwork?: boolean
+  /**
+   * Run every script as if each guild had its own bot: Discord requests, gateway commands, guild
+   * arguments and stored variables are confined to the guild the script runs for. Unsafe functions
+   * and admin functions (the bot's profile, status, global commands, destroy) are refused at compile
+   * time. Meant for bots that run code written by the servers they are in.
+   */
+  sandbox?: boolean
   allowBots?: boolean
   intents?: number
   api?: string
@@ -79,7 +99,9 @@ export interface ClientOptions {
 export class DefeatClient {
   readonly registry: Registry
   readonly rest: Rest
-  readonly store: Store
+  /** The store as configured; scripts see it through store, which is per guild under sandbox. */
+  readonly baseStore: Store
+  private readonly tenantStores = new Map<string, Store>()
   readonly cache = new Cache()
   readonly commands: CompiledCommand[] = []
   readonly listeners = new Set<DispatchListener>()
@@ -104,9 +126,14 @@ export class DefeatClient {
       .add(...(options.functions ?? []))
     this.customEvents = new Set(extensions.flatMap((e) => e.events ?? []))
     this.rest = new Rest(options.token, options.api)
-    this.store = options.store ?? extensions.find((e) => e.store)?.store ?? memoryStore()
+    this.baseStore = options.store ?? extensions.find((e) => e.store)?.store ?? memoryStore()
+    if (options.sandbox)
+      this.rest.guard = (method, path) => {
+        const tenant = currentTenant()
+        return tenant ? checkRequest(this, tenant, method, path) : undefined
+      }
     this.prefixes = (options.prefixes ?? []).map((p) =>
-      p.includes("$") ? compile(p, this.registry, { allowUnsafe: options.allowUnsafe }) : p,
+      p.includes("$") ? compile(p, this.registry, this.compileOptions) : p,
     )
     if (Array.isArray(options.commands)) this.addCommands(...options.commands)
   }
@@ -145,7 +172,7 @@ export class DefeatClient {
         const names = [command.name, ...(command.aliases ?? [])]
           .filter((n) => n !== undefined)
           .map((n) => n.toLowerCase())
-        const program = compile(command.code, this.registry, { allowUnsafe: this.options.allowUnsafe })
+        const program = compile(command.code, this.registry, this.compileOptions)
         out.push({ command, type, names, program })
       } catch (e) {
         const where = command.path ?? command.name ?? "command"
@@ -200,7 +227,33 @@ export class DefeatClient {
     })
   }
 
+  /** The store scripts use: under sandbox, the current guild's own part of it. */
+  get store(): Store {
+    const tenant = this.options.sandbox ? currentTenant() : undefined
+    if (!tenant) return this.baseStore
+    const id = tenant.guild ?? "dm"
+    const known = this.tenantStores.get(id)
+    if (known) return known
+    const store = tenantStore(this.baseStore, tenant)
+    this.tenantStores.set(id, store)
+    return store
+  }
+
+  /** How this client compiles scripts: sandbox refuses unsafe and admin functions. */
+  get compileOptions(): CompileOptions {
+    return { allowUnsafe: !this.options.sandbox && this.options.allowUnsafe, sandbox: this.options.sandbox }
+  }
+
+  /** Runs a program for an event the way every script of this client runs: options, and the sandbox tenant. */
+  runScript(program: Program, data: Record<string, unknown>): MaybePromise<string | null> {
+    const options = this.runOptions(data)
+    if (!this.options.sandbox) return run(program, options)
+    return withTenant({ guild: guildOf(data) }, () => run(program, options))
+  }
+
   gatewaySend(op: number, d: unknown, shard?: number): void {
+    const tenant = this.options.sandbox ? currentTenant() : undefined
+    if (tenant) checkGateway(tenant, op, d)
     const guild = (d as { guild_id?: string } | null)?.guild_id
     const target = shard ?? (guild ? this.shardFor(guild) : undefined)
     for (const g of this.gateways) if (target === undefined || g.shardId === target) g.send(op, d)
@@ -328,7 +381,7 @@ export class DefeatClient {
       typeof p === "string"
         ? p
         : then(
-            run(p, this.runOptions({ client: this, container: new Container(), message, event: message, args: [] })),
+            this.runScript(p, { client: this, container: new Container(), message, event: message, args: [] }),
             (v) => v ?? "",
           ),
     )
@@ -385,7 +438,7 @@ export class DefeatClient {
       unknown
     >
     try {
-      const output = await run(c.program, this.runOptions(runData))
+      const output = await this.runScript(c.program, runData)
       const channel = container.channel ?? data.message?.channel_id ?? data.channel
       if (output === null || !channel) return
       container.content = output
