@@ -162,9 +162,9 @@ export default defineModule({
       run: async (ctx, user, role, reason) => {
         await discord(ctx).client.rest.request(
           "DELETE",
-          `/guilds/${contextGuild(ctx, "$removeRole")}/members/${user}/roles/${role}`,
+          `/guilds/${contextGuild(ctx, "$removeRole")}/members/${contextUser(ctx, "$removeRole", user)}/roles/${role}`,
           undefined,
-          auditReason(reason),
+          auditReason(reason, ctx),
         )
       },
     }),

@@ -68,6 +68,25 @@ const editRoles = (name: string, edit: (current: string[], given: string[]) => s
     },
   })
 
+/**
+ * Adds or removes roles one by one through the member role routes. Unlike reading the member and writing
+ * back its whole role list, two commands changing the same member at once cannot undo each other's roles.
+ */
+const eachRole = (name: string, method: "PUT" | "DELETE") =>
+  defineFunction({
+    name,
+    args: [arg.string(), arg.string(), arg.string().optional().rest()],
+    run: async (ctx, g, u, roles) => {
+      const guild = contextGuild(ctx, name, g)
+      const user = contextUser(ctx, name, u)
+      const { rest } = discord(ctx).client
+      let all = true
+      for (const role of new Set(roles.filter((r): r is string => !!r)))
+        if (!(await ok(rest.request(method, `/guilds/${guild}/members/${user}/roles/${role}`)))) all = false
+      return all
+    },
+  })
+
 const hasRoles = (name: string, any: boolean) =>
   defineFunction({
     name,
@@ -159,8 +178,8 @@ export default defineModule({
         return patchMember(ctx, "$memberSetNickname", g, self ? "@me" : u, { nick: nick ?? null })
       },
     }),
-    editRoles("$memberAddRoles", (current, given) => [...current, ...given]),
-    editRoles("$memberRemoveRoles", (current, given) => current.filter((r) => !given.includes(r))),
+    eachRole("$memberAddRoles", "PUT"),
+    eachRole("$memberRemoveRoles", "DELETE"),
     editRoles("$memberSetRoles", (_, given) => given),
     hasRoles("$hasRoles", false),
     hasRoles("$hasAnyRole", true),

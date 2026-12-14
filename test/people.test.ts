@@ -10,7 +10,14 @@ const guild = {
   channels: [{ id: "700", name: "Voice", type: 2 }],
   roles: [
     { id: "400", name: "@everyone", position: 0, permissions: "0", color: 0 },
-    { id: "10", name: "Mod", position: 2, permissions: "6", color: 0xff0000, tags: { premium_subscriber: null } },
+    {
+      id: "10",
+      name: "Mod",
+      position: 2,
+      permissions: "6",
+      color: 0xff0000,
+      tags: { premium_subscriber: null, bot_id: "77" },
+    },
     { id: "11", name: "Member", position: 1, permissions: "0", color: 0 },
   ],
   presences: [
@@ -40,14 +47,15 @@ test("member getters use roles, presence and voice state", async () => {
   expect((await reply(discord, "!t"))?.content).toBe("vani 11 true false false idle hi true 700 desktop 11")
 })
 
-test("member actions patch roles, ban and report failures as false", async () => {
+test("member actions add roles one by one, ban and report failures as false", async () => {
   const { discord } = await setup("$memberAddRoles[;;12] $ban[;9;spam;60] $kick[;8]")
-  discord.routes.set("PATCH /guilds/400/members/300", null)
+  discord.routes.set("PUT /guilds/400/members/300/roles/12", null)
   discord.routes.set("PUT /guilds/400/bans/9", null)
   expect((await reply(discord, "!t"))?.content).toBe("true true false")
-  const patch = discord.requests.find((r) => r.method === "PATCH")
-  expect(patch?.body).toEqual({ roles: ["11", "12"] })
-  expect(discord.requests.find((r) => r.method === "PUT")?.reason).toBe("spam")
+  // the role is added through its own route, never by writing back a role list read earlier
+  expect(discord.requests.some((r) => r.method === "PATCH")).toBe(false)
+  expect(discord.requests.some((r) => r.method === "PUT" && r.path === "/guilds/400/members/300/roles/12")).toBe(true)
+  expect(discord.requests.find((r) => r.path === "/guilds/400/bans/9")?.reason).toBe("spam")
 })
 
 test("roles: create, getters and lookup", async () => {
@@ -56,7 +64,7 @@ test("roles: create, getters and lookup", async () => {
   )
   discord.routes.set("POST /guilds/400/roles", { id: "55" })
   expect((await reply(discord, "!t"))?.content).toBe(
-    '55 #ff0000 2 KickMembers|BanMembers ["premiumSubscriberRole"] 11 Mod,Member',
+    '55 #ff0000 2 KickMembers|BanMembers ["premiumSubscriberRole","botId"] 11 Mod,Member',
   )
   expect(discord.requests.find((r) => r.method === "POST" && r.path === "/guilds/400/roles")?.body).toEqual({
     name: "New",

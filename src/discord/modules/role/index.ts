@@ -245,17 +245,19 @@ export default defineModule({
       name: "$roleTags",
       brackets: false,
       args: [arg.string(), arg.string(), arg.string().optional()],
-      run: async (ctx, g, r) =>
-        Object.entries((await loadRole(ctx, "$roleTags", g, r)).role.tags ?? {})
-          .filter(([, v]) => v === null)
-          .map(([k]) => TAGS[k] ?? k),
+      // every tag Discord sends counts: bot_id and the other ID tags carry a value, the flag tags are null
+      run: async (ctx, g, r, sep) => {
+        const tags = Object.keys((await loadRole(ctx, "$roleTags", g, r)).role.tags ?? {}).map((k) => TAGS[k] ?? k)
+        return sep === undefined ? tags : tags.join(sep)
+      },
     }),
     permCheck("$roleHasPerms", false),
     permCheck("$roleHasAnyPerms", true),
     getter("$roleCreatedAt", (l) => snowflakeTime(l.role.id)),
     getter("$roleEditable", editable),
     getter("$roleHoisted", (l) => l.role.hoist),
-    getter("$roleManageable", (l) => l.role.managed),
+    getter("$roleManageable", editable),
+    getter("$roleManaged", (l) => l.role.managed),
     getter("$roleMentionable", (l) => l.role.mentionable),
     getter("$roleName", (l) => l.role.name),
     getter("$roleRawData", (l) => l.role as unknown as Out),
