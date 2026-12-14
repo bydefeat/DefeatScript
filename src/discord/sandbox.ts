@@ -12,7 +12,16 @@ import type { Store } from "@/store"
 export interface Tenant {
   /** undefined in DMs and events that belong to no guild: only DM channels are reachable then */
   guild: string | undefined
+  /** In a DM: its channel, so each DM keeps its own variables, timers and schedules */
+  dm?: string
 }
+
+/** The name a tenant's data is kept under: its guild, or its DM channel. */
+export const tenantKey = (tenant: Tenant): string => tenant.guild ?? (tenant.dm ? `dm-${tenant.dm}` : "dm")
+
+/** The tenant a key from tenantKey names. */
+export const tenantFromKey = (key: string): Tenant =>
+  key.startsWith("dm-") ? { guild: undefined, dm: key.slice(3) } : { guild: key && key !== "dm" ? key : undefined }
 
 const tenants = new AsyncLocalStorage<Tenant>()
 
@@ -95,6 +104,15 @@ const RULES: Rule[] = [
     },
   ],
   [
+    // deleting an invite: it must be one of the tenant's guild (reading one is allowed above)
+    /^\/invites\/([\w-]+)$/,
+    (client, tenant, m) =>
+      owned(tenant, m[0], async () => {
+        const invite = await asFramework(() => client.rest.request<{ guild?: { id?: string } }>("GET", m[0]))
+        return invite.guild?.id ?? undefined
+      }),
+  ],
+  [
     /^\/webhooks\/(\d+)$/,
     (client, tenant, m) =>
       owned(tenant, m[0], async () => {
@@ -170,7 +188,7 @@ export const checkGateway = (tenant: Tenant, op: number, d: unknown): void => {
 
 /** The store as one tenant sees it: its own keys only, under a prefix the tenant cannot leave. */
 export const tenantStore = (store: Store, tenant: Tenant): Store => {
-  const prefix = `tenant:${tenant.guild ?? "dm"}:`
+  const prefix = `tenant:${tenantKey(tenant)}:`
   return {
     get: (key: string) => store.get(prefix + key),
     set: (key: string, value: Value, ttl?: number) => store.set(prefix + key, value, ttl),

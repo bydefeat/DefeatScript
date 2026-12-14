@@ -2,6 +2,7 @@ import type { APIChannel, APIUser } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import { contextUser, discord } from "@/discord/data"
+import { currentTenant } from "@/discord/sandbox"
 import type { Out } from "@/discord/shared/member"
 
 export type User = APIUser & {
@@ -12,7 +13,8 @@ export const knownUsers = (client: DefeatClient) => {
   const users = new Map<string, APIUser>()
   for (const g of client.cache.guilds.values())
     for (const m of (g as { members?: { user?: APIUser }[] }).members ?? []) if (m.user) users.set(m.user.id, m.user)
-  for (const [id, u] of client.cache.users) users.set(id, u)
+  // the user cache is shared by every guild: under sandbox only the guild's own members are known
+  if (!currentTenant()) for (const [id, u] of client.cache.users) users.set(id, u)
   return users
 }
 

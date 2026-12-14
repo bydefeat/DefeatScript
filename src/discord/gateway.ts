@@ -29,6 +29,8 @@ export class Gateway {
   /** Connections in a row that ended before READY or RESUMED, for the reconnect backoff. */
   private failures = 0
   private helloTimer?: ReturnType<typeof setTimeout>
+  /** The one pending reconnect: a new one replaces it, so attempts never run side by side */
+  private retryTimer?: ReturnType<typeof setTimeout>
   /** Milliseconds to wait for Hello before the connection counts as dead. */
   static helloTimeout = 20_000
 
@@ -46,6 +48,11 @@ export class Gateway {
 
   connect(resume = false): void {
     if (this.destroyed) return
+    clearTimeout(this.retryTimer)
+    // one socket per shard: an earlier one still open is dropped (its events are ignored once replaced)
+    const previous = this.ws
+    this.ws = undefined
+    previous?.close(4000)
     const base = resume && this.resumeUrl ? this.resumeUrl : this.options.url
     const url = new URL(base)
     url.searchParams.set("v", "10")
@@ -87,6 +94,7 @@ export class Gateway {
   destroy(): void {
     this.destroyed = true
     clearTimeout(this.helloTimer)
+    clearTimeout(this.retryTimer)
     this.stopHeartbeat()
     this.ws?.close(1000)
   }
@@ -172,12 +180,20 @@ export class Gateway {
     const old = this.ws
     this.ws = undefined
     old?.close(4000)
-    if (delay) setTimeout(() => this.connect(resume), delay)
+    this.schedule(resume, delay)
+  }
+
+  private schedule(resume: boolean, delay: number): void {
+    clearTimeout(this.retryTimer)
+    clearTimeout(this.helloTimer)
+    if (delay) this.retryTimer = setTimeout(() => this.connect(resume), delay)
     else this.connect(resume)
   }
 
   private onClose(code: number): void {
     this.stopHeartbeat()
+    clearTimeout(this.helloTimer)
+    this.ws = undefined
     if (this.destroyed) return
     this.options.onLifecycle?.("shardDisconnect", { shardId: this.shardId, code })
     if (FATAL_CLOSE_CODES.has(code)) {
@@ -191,6 +207,6 @@ export class Gateway {
     }
     const delay = this.backoff()
     this.failures++
-    setTimeout(() => this.connect(!fresh), delay)
+    this.schedule(!fresh, delay)
   }
 }

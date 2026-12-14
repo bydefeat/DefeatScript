@@ -1,7 +1,9 @@
+import { isIP } from "node:net"
 import { arg, defineFunction, defineModule } from "@/core/define"
 import { checkUrl } from "@/core/net"
 import type { Value } from "@/core/runtime/value"
 import { parseJSON } from "@/core/stdlib/json"
+import { DefeatError } from "@/core/syntax/ast"
 
 const parse = (data: unknown): Value =>
   parseJSON(typeof data === "string" ? data : new TextDecoder().decode(data as ArrayBuffer))
@@ -22,6 +24,13 @@ export default defineModule({
       args: [arg.string()],
       run: async (ctx, host) => {
         const url = await checkUrl(host, ctx.env.net, ["ws:", "wss:"], ctx.limits.signal)
+        // a WebSocket resolves the host again itself: over plain ws: a host that answers with a public
+        // address for the check and a private one for the connection (DNS rebinding) would reach
+        // internal socket services. Over wss: such a host fails certificate validation, and an IP
+        // address was checked as it is.
+        const bare = url.hostname.replace(/^\[|\]$/g, "")
+        if (url.protocol === "ws:" && !ctx.env.net.allowPrivate && !isIP(bare))
+          throw new DefeatError(`$ws: use wss:// for ${bare}, plain ws:// is only allowed to IP addresses`)
         if (ctx.cancelled) return undefined
         const ws = new WebSocket(url)
         ws.binaryType = "arraybuffer"
@@ -44,12 +53,14 @@ export default defineModule({
       name: "$wsOn",
       args: [arg.string(), arg.string(), arg.lazy(), arg.string().rest()],
       run: (ctx, id, listener, callback, names) => {
+        // handlers run in the scope where they were added, each event's parameters in a frame of its
+        // own: two events that overlap do not share them, and neither overwrites the caller's
+        const scope = ctx.scope
         ctx.resources.sockets.get(id)?.addEventListener(listener, async (event) => {
-          // each event runs on its own context, so overlapping events don't share one scope or step budget
-          const forked = ctx.fork()
+          const forked = ctx.fork({ scope: scope.frame() })
           params(event).forEach((value, i) => {
             const name = names[i]
-            if (name) forked.scope.set(name, value)
+            if (name) forked.scope.local(name, value)
           })
           await Promise.resolve()
             .then(() => callback(forked))

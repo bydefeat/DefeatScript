@@ -22,6 +22,11 @@ const connections = (client: DefeatClient): Map<string, VoiceConnection> => {
   return map
 }
 
+/** Leaves every voice channel of a client (destroy) */
+export const destroyVoice = (client: DefeatClient): void => {
+  for (const connection of [...(registry.get(client)?.values() ?? [])]) connection.destroy()
+}
+
 export const getVoice = (client: DefeatClient, guild: string): VoiceConnection | undefined =>
   registry.get(client)?.get(guild)
 

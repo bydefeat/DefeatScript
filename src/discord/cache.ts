@@ -169,15 +169,22 @@ export class Cache {
       case "READY":
         for (const g of (d.guilds as Id[] | undefined) ?? []) this.loading.add(g.id)
         break
-      case "GUILD_CREATE":
-        if (this.loading.delete(d.id)) return { derived, suppress: true }
-        if (this.unavailable.delete(d.id)) return { derived: [["guildAvailable", data, undefined]], suppress: true }
+      case "GUILD_CREATE": {
+        // both sets are cleared, so neither can hold a guild that is long back
+        const loading = this.loading.delete(d.id)
+        const returning = this.unavailable.delete(d.id)
+        if (returning) return { derived: [["guildAvailable", data, undefined]], suppress: true }
+        if (loading) return { derived, suppress: true }
         break
+      }
       case "GUILD_DELETE":
         if (d.unavailable) {
           this.unavailable.add(d.id)
           return { derived: [["guildUnavailable", data, this.raw.guilds.get(d.id)]], suppress: true }
         }
+        // removed from the guild: a later join is a guildCreate, not a guild coming back
+        this.loading.delete(d.id)
+        this.unavailable.delete(d.id)
         break
       case "GUILD_EMOJIS_UPDATE":
         this.diff(derived, d.guild_id as string, "emojis", d.emojis as Id[], "emoji")
@@ -268,6 +275,10 @@ export class Cache {
       case "GUILD_MEMBER_REMOVE": {
         const guild = this.raw.guilds.get(d.guild_id as string)
         if (guild?.member_count !== undefined) guild.member_count += event === "GUILD_MEMBER_ADD" ? 1 : -1
+        const presences = this.presences.get(d.guild_id as string)
+        const user = (d.user as Id | undefined)?.id
+        if (event === "GUILD_MEMBER_REMOVE" && presences && user && presences.delete(user))
+          this.presenceLists.delete(presences)
         return
       }
       case "USER_UPDATE":

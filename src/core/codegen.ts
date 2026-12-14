@@ -2,6 +2,7 @@ import { type CheckOptions, check, matchEnum } from "@/core/check"
 import type { Arg, Registry } from "@/core/define"
 import { type Compiled, Ctx, type MaybePromise, type Program, type Result, Signal, then } from "@/core/runtime/run"
 import { looseEquals, stringify, truthy, type Value } from "@/core/runtime/value"
+import { MAX_ARRAY, MAX_STRING } from "@/core/stdlib/limits"
 import { type Call, DefeatError, type Expr, type Part } from "@/core/syntax/ast"
 import { parse, parseExpr } from "@/core/syntax/parser"
 
@@ -81,6 +82,11 @@ class Codegen {
     const finish = (r: Result | undefined | void): Result => {
       if (r instanceof Signal) return r
       let v: Value = r ?? null
+      sizeCheck(name, v)
+      // `$get[f].txt`, `https://$get[d].com`: on text, a number or a boolean the dots were never
+      // property access, and are kept as the text they were written as
+      if (props.length && (typeof v === "string" || typeof v === "number" || typeof v === "boolean"))
+        return negated ? "" : `${stringify(v)}.${props.join(".")}`
       for (const key of props) {
         v =
           v !== null && typeof v === "object" && Object.hasOwn(v, key)
@@ -244,15 +250,26 @@ function compare(op: string, a: Value, b: Value): boolean {
   }
 }
 
+/** One call's result within the caps of limits.ts, whichever function built it */
+function sizeCheck(name: string, v: Value): void {
+  if (typeof v === "string" ? v.length > MAX_STRING : Array.isArray(v) && v.length > MAX_ARRAY)
+    throw new DefeatError(`${name}: result of ${(v as string | Value[]).length} is over the size limit`)
+}
+
+const joined = (acc: string, more: string): string => {
+  if (acc.length + more.length > MAX_STRING) throw new DefeatError(`Text is over the limit of ${MAX_STRING} characters`)
+  return acc + more
+}
+
 function concat(fns: Compiled[], ctx: Ctx, i: number, acc: string): MaybePromise<Result> {
   for (; i < fns.length; i++) {
     const v = (fns[i] as Compiled)(ctx)
     if (v instanceof Promise) {
       const next = i + 1
-      return v.then((r) => (r instanceof Signal ? r : concat(fns, ctx, next, acc + stringify(r))))
+      return v.then((r) => (r instanceof Signal ? r : concat(fns, ctx, next, joined(acc, stringify(r)))))
     }
     if (v instanceof Signal) return v
-    acc += stringify(v)
+    acc = joined(acc, stringify(v))
   }
   return acc
 }

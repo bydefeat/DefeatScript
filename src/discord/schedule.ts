@@ -1,6 +1,6 @@
 import { compile } from "@/core"
 import type { DefeatClient } from "@/discord/client"
-import { currentTenant } from "@/discord/sandbox"
+import { currentTenant, tenantFromKey, tenantKey } from "@/discord/sandbox"
 
 export interface Scheduled {
   code: string
@@ -20,13 +20,10 @@ const key = (id: string) => `schedule:${id}`
  */
 const own = (id: string) => {
   const tenant = currentTenant()
-  return tenant ? `${tenant.guild ?? "dm"}/${id}` : id
+  return tenant ? `${tenantKey(tenant)}/${id}` : id
 }
 
-const tenantOfId = (id: string) => {
-  const guild = id.slice(0, Math.max(0, id.indexOf("/")))
-  return { guild: guild && guild !== "dm" ? guild : undefined }
-}
+const tenantOfId = (id: string) => tenantFromKey(id.slice(0, Math.max(0, id.indexOf("/"))))
 
 const timersOf = (client: DefeatClient) => {
   const map = timers.get(client) ?? new Map<string, ReturnType<typeof setTimeout>>()

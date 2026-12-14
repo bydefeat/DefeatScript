@@ -142,6 +142,9 @@ const schedule = (kind: "timeout" | "interval") =>
     run: (ctx, code: Lazy, time, name) => {
       const ms = time ? delay(time) : 0
       const timers = ctx.resources
+      // the scope is the one where the timer was set ($loop's variable included), not wherever the
+      // run that set it happens to be when it fires
+      const scope = ctx.scope
       const tick = async () => {
         const forget = () => {
           timers.all.delete(id)
@@ -154,7 +157,7 @@ const schedule = (kind: "timeout" | "interval") =>
         }
         if (kind === "timeout") forget()
         // every tick gets a fresh context: its own step budget and scope, no interleaving with other ticks
-        const forked = ctx.fork()
+        const forked = ctx.fork({ scope })
         await Promise.resolve()
           .then(() => code(forked))
           .catch((e) => ctx.onError?.(e))
@@ -228,10 +231,13 @@ export default defineModule({
     defineFunction({
       name: "$parseDigital",
       args: [arg.number()],
-      run: (_ctx, ms) =>
-        [ms / 3_600_000, (ms % 3_600_000) / 60_000, (ms % 60_000) / 1000]
+      run: (_ctx, ms) => {
+        const abs = Math.abs(ms)
+        const text = [abs / 3_600_000, (abs % 3_600_000) / 60_000, (abs % 60_000) / 1000]
           .map((n) => String(Math.floor(n)).padStart(2, "0"))
-          .join(":"),
+          .join(":")
+        return ms < 0 ? `-${text}` : text
+      },
     }),
     defineFunction({
       name: "$unparseDigital",

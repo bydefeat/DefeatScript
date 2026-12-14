@@ -93,7 +93,8 @@ export default defineModule({
     defineFunction({
       name: "$replaceRegex",
       args: [arg.string(), arg.string(), arg.string(), arg.string(), arg.number().optional()],
-      run: (_ctx, s, pattern, flags, replacement, amount) => regexReplace(s, pattern, flags, replacement, amount),
+      run: (ctx, s, pattern, flags, replacement, amount) =>
+        regexReplace(s, pattern, flags, replacement, amount, ctx.remaining()),
     }),
     defineFunction({
       name: "$advancedReplace",

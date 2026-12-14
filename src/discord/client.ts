@@ -31,13 +31,23 @@ import type { DiscordData } from "@/discord/data"
 import { type EventName, eventByDispatch, events, Intents } from "@/discord/events"
 import { withRun } from "@/discord/failures"
 import { Gateway } from "@/discord/gateway"
-import { handleInteraction, notify, syncCommands } from "@/discord/interactions"
+import { handleInteraction, notify, stopWaiting, syncCommands } from "@/discord/interactions"
 import { builtinModules } from "@/discord/modules"
 import { Rest } from "@/discord/rest"
-import { checkGateway, checkRequest, currentTenant, type Tenant, tenantStore, withTenant } from "@/discord/sandbox"
+import {
+  asFramework,
+  checkGateway,
+  checkRequest,
+  currentTenant,
+  type Tenant,
+  tenantKey,
+  tenantStore,
+  withTenant,
+} from "@/discord/sandbox"
 import { startSchedules, stopSchedules } from "@/discord/schedule"
 import { trackInvites } from "@/discord/shared/invite"
 import { snowflakeTime } from "@/discord/views"
+import { destroyVoice } from "@/discord/voice"
 import { memoryStore, type Store } from "@/store"
 
 export interface Extension {
@@ -60,6 +70,15 @@ const guildOf = (data: Record<string, unknown>, type?: string): string | undefin
   for (const source of [data.message, data.interaction, data.event]) {
     const s = source as { guild_id?: unknown; guild?: { id?: unknown } } | undefined
     const id = s?.guild_id ?? s?.guild?.id
+    if (typeof id === "string") return id
+  }
+  return undefined
+}
+
+/** The DM channel an event without a guild happened in. */
+const dmOf = (data: Record<string, unknown>): string | undefined => {
+  for (const source of [data.message, data.interaction, data.event]) {
+    const id = (source as { channel_id?: unknown } | undefined)?.channel_id
     if (typeof id === "string") return id
   }
   return undefined
@@ -116,6 +135,8 @@ export class DefeatClient {
   private readonly timers = new Set<ReturnType<typeof setTimeout>>()
   /** Timers and sockets of this client's scripts, cleared by destroy() */
   readonly scriptTimers = new Resources()
+  /** Under sandbox: each tenant's timers and sockets */
+  private readonly tenantResources = new Map<string, Resources>()
   /** Aborted by destroy(): ends every running script, $wait and timer of this client. */
   private lifetime = new AbortController()
   private readonly customEvents: Set<string>
@@ -239,10 +260,12 @@ export class DefeatClient {
   get store(): Store {
     const tenant = this.options.sandbox ? currentTenant() : undefined
     if (!tenant) return this.baseStore
-    const id = tenant.guild ?? "dm"
+    const id = tenantKey(tenant)
     const known = this.tenantStores.get(id)
     if (known) return known
     const store = tenantStore(this.baseStore, tenant)
+    // views are cheap to make again: keep the map from growing with every DM channel
+    if (this.tenantStores.size >= 1000) this.tenantStores.delete(this.tenantStores.keys().next().value as string)
     this.tenantStores.set(id, store)
     return store
   }
@@ -262,7 +285,9 @@ export class DefeatClient {
   /** The sandbox tenant of an event: the one its data names (schedules), else the guild it belongs to. */
   tenantOf(data: Record<string, unknown>, type?: string): Tenant {
     const given = data.tenant as Tenant | undefined
-    return given ?? { guild: guildOf(data, type ?? (data.command as Command | undefined)?.type) }
+    if (given) return given
+    const guild = guildOf(data, type ?? (data.command as Command | undefined)?.type)
+    return guild ? { guild } : { guild: undefined, dm: dmOf(data) }
   }
 
   gatewaySend(op: number, d: unknown, shard?: number): void {
@@ -279,6 +304,10 @@ export class DefeatClient {
     for (const t of this.timers) clearTimeout(t)
     this.timers.clear()
     this.scriptTimers.clearAll()
+    for (const r of this.tenantResources.values()) r.clearAll()
+    this.tenantResources.clear()
+    destroyVoice(this)
+    stopWaiting(this)
     this.lifetime.abort()
     this.lifetime = new AbortController()
   }
@@ -288,11 +317,27 @@ export class DefeatClient {
     return { ...defaultNet, allowPrivate: !!this.options.allowPrivateNetwork }
   }
 
+  /**
+   * Timers and sockets a run registers in. Under sandbox every guild has its own, so one guild can
+   * neither clear nor overwrite another's named timers or reach its sockets.
+   */
+  resourcesFor(data: Record<string, unknown>): Resources {
+    if (!this.options.sandbox) return this.scriptTimers
+    const tenant = (data.tenant as Tenant | undefined) ?? currentTenant() ?? this.tenantOf(data)
+    const key = tenantKey(tenant)
+    let resources = this.tenantResources.get(key)
+    if (!resources) {
+      resources = new Resources()
+      this.tenantResources.set(key, resources)
+    }
+    return resources
+  }
+
   /** Options every script run of this client shares: its resources, error reporting, network policy and time limit. */
   runOptions(data: Record<string, unknown>): RunOptions {
     return {
       data,
-      resources: this.scriptTimers,
+      resources: this.resourcesFor(data),
       onError: (e) => this.report(e),
       net: this.netPolicy,
       signal: this.lifetime.signal,
@@ -307,8 +352,17 @@ export class DefeatClient {
   }
 
   report(error: unknown): void {
-    if (this.options.onError) this.options.onError(error)
-    else console.error(error)
+    // the owner's handler and error commands run as the framework, not as the script that failed
+    asFramework(() => this.reportNow(error))
+  }
+
+  private reportNow(error: unknown): void {
+    try {
+      if (this.options.onError) this.options.onError(error)
+      else console.error(error)
+    } catch (e) {
+      console.error(e)
+    }
     if (this.commands.some((c) => c.type === "error")) {
       const message = error instanceof Error ? error.message : String(error)
       for (const c of this.commands)
@@ -374,7 +428,7 @@ export class DefeatClient {
         this.onMessage(edited, true)
     }
     if (name === "messageCreate") {
-      notify(event, data)
+      notify(this, event, data)
       this.onMessage(data as APIMessage)
       return
     }

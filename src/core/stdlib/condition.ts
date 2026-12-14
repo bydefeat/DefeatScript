@@ -30,10 +30,7 @@ export default defineModule({
     defineFunction({
       name: "$isValidHex",
       args: [arg.string()],
-      run: (_ctx, hex) => {
-        const n = parseInt(hex.replace(/^#/, ""), 16)
-        return n >= 0 && n <= 0xffffff
-      },
+      run: (_ctx, hex) => /^#?[\da-f]{1,6}$/i.test(hex.trim()),
     }),
     defineFunction({
       name: "$isValidLink",

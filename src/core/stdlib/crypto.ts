@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto"
+import zlib from "node:zlib"
 import { arg, defineFunction, defineModule } from "@/core/define"
+import { MAX_STRING } from "@/core/stdlib/limits"
 import { DefeatError } from "@/core/syntax/ast"
 
 const latin1 = (bytes: Uint8Array) => {
@@ -134,9 +136,18 @@ export default defineModule({
       args: [arg.string(), arg.string().optional()],
       run: async (_ctx, input, encoding) => {
         try {
-          return encode(await stream(decode(input, encoding || "hex"), new DecompressionStream("deflate")), "utf8")
+          // capped while it inflates: a few hundred KB of zeros would otherwise unpack to a gigabyte
+          const bytes = await new Promise<Uint8Array>((resolve, reject) =>
+            zlib.inflate(decode(input, encoding || "hex"), { maxOutputLength: MAX_STRING }, (e, out) =>
+              e ? reject(e) : resolve(out),
+            ),
+          )
+          return encode(bytes, "utf8")
         } catch (e) {
-          throw e instanceof DefeatError ? e : new DefeatError("$inflate: input is not valid deflate data")
+          if (e instanceof DefeatError) throw e
+          if ((e as { code?: string }).code === "ERR_BUFFER_TOO_LARGE")
+            throw new DefeatError(`$inflate: the data inflates to more than ${MAX_STRING} bytes`)
+          throw new DefeatError("$inflate: input is not valid deflate data")
         }
       },
     }),

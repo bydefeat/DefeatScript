@@ -11,6 +11,9 @@ const fold = (name: string, fn: (a: number, b: number) => number) =>
     },
   })
 
+/** About 24,000 decimal digits: past this, products and their text take seconds, in one step */
+const BIGINT_HEX = 20_000
+
 const bigFold = (name: string, fn: (a: bigint, b: bigint) => bigint) =>
   defineFunction({
     name,
@@ -18,13 +21,18 @@ const bigFold = (name: string, fn: (a: bigint, b: bigint) => bigint) =>
     run: (_ctx, values) =>
       values
         .map((v) => {
+          if (v.length > BIGINT_HEX) throw new DefeatError(`${name}: a number of ${v.length} digits is too large`)
           try {
             return BigInt(v)
           } catch {
             throw new DefeatError(`${name} expects integers, got "${v}"`)
           }
         })
-        .reduce(fn),
+        .reduce((a, b) => {
+          const r = fn(a, b)
+          if (r.toString(16).length > BIGINT_HEX) throw new DefeatError(`${name}: the result is too large`)
+          return r
+        }),
   })
 
 const ops: Record<string, [number, (a: number, b: number) => number | boolean]> = {

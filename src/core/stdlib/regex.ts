@@ -116,9 +116,6 @@ export function compileRegex(pattern: string, flags = "", guard = false): RegExp
  */
 export const regexLimits = { timeout: 250 }
 
-/** Text this short cannot take long whatever the pattern: it runs in place, without the worker. */
-const INLINE_TEXT = 20
-
 interface Job {
   pattern: string
   flags: string
@@ -185,8 +182,12 @@ const startRunner = (): Runner | undefined => {
   }
 }
 
-/** Whether a pattern can backtrack at all: one with no repetition runs in time linear in the text. */
-const canBacktrack = (pattern: string) => /[*+{]/.test(pattern.replace(/\\./g, ""))
+/**
+ * Whether a pattern can backtrack at all: one with no repetition and no alternation runs in time
+ * linear in the text. Text length is no guide: (a|a|a|a|a|a|a|a|a|a)*c takes minutes on 12 characters,
+ * and a?a?a?…aaa…b grows with every optional part, so `?` and `|` count too.
+ */
+const canBacktrack = (pattern: string) => /[*+{?|]/.test(pattern.replace(/\\./g, ""))
 
 const runInline = (job: Job): string => {
   const regex = compileRegex(job.pattern, job.flags)
@@ -205,11 +206,14 @@ export function regexReplace(
   flags: string,
   replacement: string,
   amount?: number,
+  /** What is left of the caller's own time budget, in milliseconds, when that is less than the limit */
+  budget = Number.POSITIVE_INFINITY,
 ): string {
   const job: Job = { pattern, flags, text, replacement, amount }
+  const limit = Math.max(1, Math.min(regexLimits.timeout, budget))
   // compiled here first: syntax errors and the length limit are reported the same way everywhere
   compileRegex(pattern, flags)
-  if (text.length <= INLINE_TEXT || !canBacktrack(pattern)) return runInline(job)
+  if (!canBacktrack(pattern)) return runInline(job)
   const r = startRunner()
   if (!r) {
     // no worker threads here: the pattern's shape is all that can be checked
@@ -218,14 +222,14 @@ export function regexReplace(
   }
   Atomics.store(r.flag, 0, 0)
   r.port.postMessage(job)
-  const state = Atomics.wait(r.flag, 0, 0, regexLimits.timeout)
+  const state = Atomics.wait(r.flag, 0, 0, limit)
   const reply =
     state === "timed-out" ? undefined : (receiveMessageOnPort(r.port)?.message as { value?: string; error?: string })
   if (!reply) {
     runner = undefined
     void r.worker.terminate()
     throw new DefeatError(
-      `Regex "${pattern.slice(0, 50)}" took more than ${regexLimits.timeout} ms on this text and was stopped: it backtracks too much, rewrite it (nested quantifiers like (a+)+ or overlapping alternatives like (a|a)* are the usual cause)`,
+      `Regex "${pattern.slice(0, 50)}" took more than ${limit} ms on this text and was stopped: it backtracks too much, rewrite it (nested quantifiers like (a+)+ or overlapping alternatives like (a|a)* are the usual cause)`,
     )
   }
   if (reply.error !== undefined) throw new DefeatError(`Invalid regex: ${reply.error}`)

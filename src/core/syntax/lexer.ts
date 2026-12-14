@@ -14,14 +14,16 @@ function items(parts: Part[]): Item[] {
   const out: Item[] = []
   for (const part of parts) {
     if (part.kind === "call") out.push({ kind: "call", part })
-    else
+    else {
+      const escaped = new Set(part.escaped)
       for (let i = 0; i < part.value.length; i++)
         out.push({
           kind: "char",
           ch: part.value[i] as string,
           at: part.span.start + i,
-          escaped: !!part.escaped?.includes(i),
+          escaped: escaped.has(i),
         })
+    }
   }
   return out
 }

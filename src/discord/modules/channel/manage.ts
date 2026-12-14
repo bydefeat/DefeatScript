@@ -94,7 +94,7 @@ const postTags = (name: string, merge: (old: string[], tags: string[]) => string
     args: [arg.string(), arg.string().optional(), arg.string().rest()],
     run: async (ctx, id, reason, tags) => {
       const c = await channelOf(ctx, name, id)
-      return edit(ctx, name, c.id, { applied_tags: merge(c.applied_tags ?? [], tags) }, reason)
+      return edit(ctx, name, c.id, { applied_tags: merge(c.applied_tags ?? [], tags.filter(Boolean)) }, reason)
     },
   })
 
@@ -189,7 +189,7 @@ export default [
   defineFunction({
     name: "$setPostTags",
     args: [arg.string(), arg.string().optional(), arg.string().optional().rest()],
-    run: (ctx, id, reason, tags) => edit(ctx, "$setPostTags", id, { applied_tags: tags }, reason),
+    run: (ctx, id, reason, tags) => edit(ctx, "$setPostTags", id, { applied_tags: tags.filter(Boolean) }, reason),
   }),
   defineFunction({
     name: "$addThreadMember",
@@ -301,7 +301,7 @@ export default [
           ctx,
           "POST",
           `/channels/${contextChannel(ctx, "$createForumPost", id)}/threads`,
-          { name: title, applied_tags: tags, message },
+          { name: title, applied_tags: tags.filter(Boolean), message },
           undefined,
           files,
         ),

@@ -142,7 +142,8 @@ async function check(
  * unless private addresses are allowed, every address the host name resolves to must be public.
  * guardedFetch connects plain http to the very address checked here, so a host that changes its
  * answer in between (DNS rebinding) cannot reach an internal http service such as cloud metadata;
- * over https a rebound host fails certificate validation. Other callers (WebSockets) resolve again.
+ * over https a rebound host fails certificate validation. $ws resolves again, so it takes plain ws:
+ * only to IP addresses.
  */
 export async function checkUrl(
   text: string,
@@ -187,6 +188,10 @@ export async function pinnedHttp(
   const body = blob ? new Uint8Array(await blob.arrayBuffer()) : undefined
   // Bun keeps a body's default Content-Type on the blob, not on the Request's headers
   if (blob?.type && !headers.has("content-type")) headers.set("content-type", blob.type)
+  // framing is ours to set: a script's Transfer-Encoding or Content-Length next to the real body
+  // would make a request that one server reads as two
+  for (const name of ["transfer-encoding", "content-length", "connection", "upgrade", "te", "trailer"])
+    headers.delete(name)
   if (body) headers.set("content-length", String(body.length))
   if (!headers.has("accept-encoding")) headers.set("accept-encoding", "gzip, deflate, br")
   return new Promise<Response>((resolve, reject) => {
@@ -210,29 +215,40 @@ export async function pinnedHttp(
               )) as LookupFunction,
       },
       (res) => {
-        const out = new Headers()
-        for (const [name, value] of Object.entries(res.headers))
-          for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) out.append(name, v)
-        const status = res.statusCode ?? 502
-        const empty = method === "HEAD" || status === 204 || status === 304
-        let stream: Readable = res
-        const decode = DECODERS[String(res.headers["content-encoding"] ?? "").toLowerCase()]
-        if (decode && !empty) {
-          stream = res.pipe(decode() as unknown as NodeJS.WritableStream) as unknown as Readable
-          res.on("error", (e) => stream.destroy(e))
-          out.delete("content-encoding")
-          out.delete("content-length")
+        // runs in node:http's event, not in this promise: a throw here would crash the process
+        try {
+          respond(res)
+        } catch (e) {
+          res.destroy()
+          reject(e)
         }
-        if (empty) res.resume()
-        resolve(
-          new Response(empty ? null : (Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>), {
-            status,
-            statusText: res.statusMessage,
-            headers: out,
-          }),
-        )
       },
     )
+    const respond = (res: http.IncomingMessage) => {
+      const out = new Headers()
+      for (const [name, value] of Object.entries(res.headers))
+        for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) out.append(name, v)
+      const status = res.statusCode ?? 502
+      // fetch's Response takes 200-599 only; anything else is not a reply this can pass on
+      if (status < 200 || status > 599) throw new DefeatError(`Invalid HTTP status ${status} from ${url.host}`)
+      const empty = method === "HEAD" || status === 204 || status === 304
+      let stream: Readable = res
+      const decode = DECODERS[String(res.headers["content-encoding"] ?? "").toLowerCase()]
+      if (decode && !empty) {
+        stream = res.pipe(decode() as unknown as NodeJS.WritableStream) as unknown as Readable
+        res.on("error", (e) => stream.destroy(e))
+        out.delete("content-encoding")
+        out.delete("content-length")
+      }
+      if (empty) res.resume()
+      resolve(
+        new Response(empty ? null : (Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>), {
+          status,
+          statusText: res.statusMessage,
+          headers: out,
+        }),
+      )
+    }
     req.on("error", reject)
     req.end(body)
   })
@@ -272,7 +288,10 @@ export async function guardedFetch(
     const headers = new Headers(options.headers)
     if (target.url.origin !== from.origin) for (const name of CREDENTIALS) headers.delete(name)
     // a 303, or a 301/302 after POST, turns into a GET without a body, like browsers do
-    if (res.status === 303 || ((res.status === 301 || res.status === 302) && options.method === "POST")) {
+    if (
+      res.status === 303 ||
+      ((res.status === 301 || res.status === 302) && options.method?.toUpperCase() === "POST")
+    ) {
       for (const name of ["content-type", "content-length", "content-encoding"]) headers.delete(name)
       options = { ...options, method: "GET", body: undefined }
     }

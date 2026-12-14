@@ -6,6 +6,7 @@ import { findSlash, hasSlashCommands, loadSlashCommands, slashJSON } from "@/dis
 import { Container } from "@/discord/container"
 import { type DiscordData, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
+import { currentTenant, withTenant } from "@/discord/sandbox"
 
 export interface Comp {
   type: number
@@ -193,17 +194,40 @@ async function execute(client: DefeatClient, program: Program, i: Interaction, c
 }
 
 type Waiter = (event: string, data: unknown) => void
-const waiters = new Set<Waiter>()
+/** Each client's own waits: one bot's events never answer another bot's $await* */
+const allWaiters = new WeakMap<DefeatClient, Set<Waiter>>()
+const waitersOf = (client: DefeatClient): Set<Waiter> => {
+  let set = allWaiters.get(client)
+  if (!set) {
+    set = new Set()
+    allWaiters.set(client, set)
+  }
+  return set
+}
 
-export function notify(event: string, data: unknown): void {
-  for (const w of waiters) w(event, data)
+const STOP = "\u0000stop"
+
+/** Ends every wait of a client (destroy): each resolves with nothing, as if it had timed out. */
+export function stopWaiting(client: DefeatClient): void {
+  for (const w of [...waitersOf(client)]) w(STOP, undefined)
+}
+
+export function notify(client: DefeatClient, event: string, data: unknown): void {
+  const waiters = allWaiters.get(client)
+  if (waiters) for (const w of [...waiters]) w(event, data)
 }
 
 export function waitEvent<T>(
+  client: DefeatClient,
   event: string,
   test: (data: T) => MaybePromise<boolean>,
   ms: number,
 ): Promise<T | undefined> {
+  const waiters = waitersOf(client)
+  // events arrive in the gateway's context: the filter must run as the script that waits, and under
+  // sandbox it only ever sees events of that script's own guild (or its DMs, in a DM)
+  const tenant = currentTenant()
+  const check = (d: T) => (tenant ? withTenant(tenant, () => test(d)) : test(d))
   return new Promise((resolve) => {
     let queue = Promise.resolve()
     const done = (value?: T) => {
@@ -212,21 +236,26 @@ export function waitEvent<T>(
       resolve(value)
     }
     const waiter: Waiter = (e, d) => {
+      if (e === STOP) return done()
       if (e !== event) return
+      const where = d as { guild_id?: string; channel_id?: string } | null
+      if (tenant && (where?.guild_id ?? undefined) !== tenant.guild) return
+      if (tenant?.dm && where?.channel_id !== tenant.dm) return
       queue = queue
         .then(async () => {
-          if (waiters.has(waiter) && (await test(d as T))) done(d as T)
+          if (waiters.has(waiter) && (await check(d as T))) done(d as T)
         })
         .catch(() => {})
     }
-    const timer = setTimeout(done, ms)
+    // timers overflow past 2^31-1 ms (about 24.8 days) and would fire at once
+    const timer = setTimeout(done, Math.max(0, Math.min(ms, 2 ** 31 - 1)))
     waiters.add(waiter)
   })
 }
 
 export function handleInteraction(client: DefeatClient, raw: unknown): void {
   const i = raw as Interaction
-  notify("INTERACTION_CREATE", i)
+  notify(client, "INTERACTION_CREATE", i)
   if (!client.allowed(i.member?.user?.id ?? i.user?.id, i.guild_id)) return
   if (i.type === 2 || i.type === 4) {
     const slash = findSlash(client, i.data)

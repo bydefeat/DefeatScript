@@ -50,7 +50,7 @@ export default defineModule({
       tier: "unsafe",
       args: [arg.lazy()],
       run: (ctx, code) => {
-        const forked = ctx.fork()
+        const forked = ctx.fork({ shareSteps: true })
         Promise.resolve()
           .then(() => code(forked))
           .catch((e) => ctx.onError?.(e))

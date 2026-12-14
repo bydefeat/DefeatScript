@@ -3,6 +3,7 @@ import { arg, defineFunction, defineModule } from "@/core"
 import { contextChannel, contextUser, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import { DiscordAPIError } from "@/discord/rest"
+import { resetContainer } from "@/discord/shared/channel"
 import { cdn, defaultAvatar, flagNames, hex, ID, join, type Out, ok, userAvatar } from "@/discord/shared/member"
 import { dmChannel, flags, getter, image, knownUsers, loadUser, type User } from "@/discord/shared/user"
 import { snowflakeTime } from "@/discord/views"
@@ -47,15 +48,15 @@ export default defineModule({
         if (content) container.content = content
         const payload = container.payload()
         if (!payload) return undefined
-        container.content = ""
-        container.embeds = []
-        container.components = []
+        // a reply to a guild message makes no sense in a DM; everything built so far goes with the DM
+        const { message_reference: _, ...body } = payload
+        const files = container.files
+        resetContainer(ctx)
         const channel = await dmChannel(ctx, contextUser(ctx, "$sendDM", id))
-        const files = container.files.splice(0)
         const sent = await client.rest.request<APIMessage>(
           "POST",
           `/channels/${channel.id}/messages`,
-          payload,
+          body,
           undefined,
           files,
         )

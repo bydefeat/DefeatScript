@@ -16,6 +16,7 @@ import { contextGuild, contextUser, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import { syncCommands } from "@/discord/interactions"
 import { image } from "@/discord/shared/guild"
+import { knownUsers } from "@/discord/shared/user"
 import { CDN, snowflakeTime } from "@/discord/views"
 
 const apps = new WeakMap<DefeatClient, Promise<APIApplication>>()
@@ -140,7 +141,7 @@ export default defineModule({
     }),
     defineFunction({
       name: "$botCount",
-      run: (ctx) => [...discord(ctx).client.cache.users.values()].filter((u) => u.bot).length,
+      run: (ctx) => [...knownUsers(discord(ctx).client).values()].filter((u) => u.bot).length,
     }),
     appField("$botCustomInvite", (a) => a.custom_install_url),
     appField("$botDescription", (a) => a.description),

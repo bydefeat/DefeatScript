@@ -208,7 +208,7 @@ export default defineModule({
       args: [arg.string(), arg.string(), arg.string(), arg.bool().optional(), arg.string().optional().rest()],
       run: async (ctx, guild, name, src, returnId, roles) => {
         const e = await discord(ctx)
-          .client.rest.request<Emoji>("POST", `/guilds/${guild}/emojis`, {
+          .client.rest.request<Emoji>("POST", `/guilds/${contextGuild(ctx, "$addEmoji", guild)}/emojis`, {
             name,
             image: await dataURI(ctx, src),
             roles: roles.some(Boolean) ? roles.filter(Boolean) : undefined,
@@ -230,7 +230,7 @@ export default defineModule({
         ok(
           discord(ctx).client.rest.request(
             "PATCH",
-            `/guilds/${guild}/emojis/${emojiId(emoji) ?? emoji}`,
+            `/guilds/${contextGuild(ctx, "$editEmoji", guild)}/emojis/${emojiId(emoji) ?? emoji}`,
             { name: name || undefined, roles: roles.some(Boolean) ? roles.filter(Boolean) : undefined },
             auditReason(reason),
           ),
@@ -251,7 +251,12 @@ export default defineModule({
       name: "$deleteEmojis",
       args: [arg.string(), arg.string().rest()],
       run: (ctx, guild, emojis) =>
-        count(emojis, (e) => discord(ctx).client.rest.request("DELETE", `/guilds/${guild}/emojis/${emojiId(e) ?? e}`)),
+        count(emojis, (e) =>
+          discord(ctx).client.rest.request(
+            "DELETE",
+            `/guilds/${contextGuild(ctx, "$deleteEmojis", guild)}/emojis/${emojiId(e) ?? e}`,
+          ),
+        ),
     }),
     defineFunction({
       name: "$deleteApplicationEmojis",

@@ -112,9 +112,10 @@ const callLocal = (ctx: Ctx, name: string, values: readonly Value[], strict: boo
   if (ctx.depth >= ctx.limits.maxDepth) throw new DefeatError(`Call depth limit of ${ctx.limits.maxDepth} exceeded`)
   const outer = ctx.scope
   ctx.scope = fn.scope.child()
-  for (const [i, p] of fn.params.entries()) ctx.scope.set(p, values[i] ?? null)
+  // parameters belong to the call, even when the defining scope has a variable of the same name
+  for (const [i, p] of fn.params.entries()) ctx.scope.local(p, values[i] ?? null)
   ctx.depth++
-  return then(fn.body(), (r): Result => {
+  return then(fn.body(ctx), (r): Result => {
     ctx.scope = outer
     ctx.depth--
     if (!(r instanceof Signal)) return r
@@ -151,7 +152,11 @@ const bar = (
   ends: string[],
 ) => {
   const [fillStart = "", fillEnd = "", emptyStart = "", emptyEnd = ""] = ends
-  let full = Math[round ? "round" : "trunc"]((Math.min(Math.max(current, 0), max) / max) * len)
+  // the whole bar is built in one step: its size counts, not only its length in cells
+  sized("$bar", len * Math.max(fill.length, empty.length, 1))
+  // a max of 0 or less is full as soon as there is anything, instead of 0/0
+  const ratio = max > 0 ? Math.min(Math.max(current, 0), max) / max : current > 0 ? 1 : 0
+  let full = Math[round ? "round" : "trunc"](ratio * len)
   let rest = len - full
   let start = ""
   let end = ""
@@ -202,7 +207,7 @@ export default defineModule({
       run: (ctx, value, cases) => {
         const state: { value: string; done: boolean; fallback?: Lazy } = { value, done: false }
         return then(restoring(cases, swap(switches, ctx, state)), (r) =>
-          r instanceof Signal || state.done || !state.fallback ? trimmed(r) : state.fallback(),
+          r instanceof Signal || state.done || !state.fallback ? trimmed(r) : then(state.fallback(), trimmed),
         )
       },
     }),
@@ -310,7 +315,7 @@ export default defineModule({
       name: "$async",
       args: [arg.lazy()],
       run: (ctx, body) => {
-        const forked = ctx.fork()
+        const forked = ctx.fork({ shareSteps: true })
         Promise.resolve()
           .then(() => body(forked))
           .catch((e) => ctx.onError?.(e))

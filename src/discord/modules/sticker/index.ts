@@ -1,6 +1,6 @@
 import type { APISticker } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule, type MaybePromise, then, type Value } from "@/core"
-import { discord } from "@/discord/data"
+import { contextGuild, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import { count, loadFile, nameOf, ok } from "@/discord/shared/message"
 import { stickerURL } from "@/discord/shared/message-props"
@@ -78,7 +78,7 @@ export default defineModule({
           `sticker.${file.type.split(/[/;]/)[1]}`,
         )
         const s = await discord(ctx)
-          .client.rest.request<APISticker>("POST", `/guilds/${guild}/stickers`, form)
+          .client.rest.request<APISticker>("POST", `/guilds/${contextGuild(ctx, "$addSticker", guild)}/stickers`, form)
           .catch(failed(undefined))
         return s?.id
       },
@@ -87,7 +87,12 @@ export default defineModule({
       name: "$deleteStickers",
       args: [arg.string(), arg.string().rest()],
       run: (ctx, guild, ids) =>
-        count(ids, (id) => discord(ctx).client.rest.request("DELETE", `/guilds/${guild}/stickers/${id}`)),
+        count(ids, (id) =>
+          discord(ctx).client.rest.request(
+            "DELETE",
+            `/guilds/${contextGuild(ctx, "$deleteStickers", guild)}/stickers/${id}`,
+          ),
+        ),
     }),
     defineFunction({
       name: "$editSticker",

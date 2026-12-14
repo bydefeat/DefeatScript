@@ -25,7 +25,7 @@ export interface Limits {
 
 export interface LocalFunction {
   params: string[]
-  body: () => MaybePromise<Result>
+  body: (ctx?: Ctx) => MaybePromise<Result>
   scope: Scope
 }
 
@@ -50,10 +50,21 @@ const deadline = (cancel?: AbortSignal, timeout?: number): AbortSignal | undefin
   return cancel ? AbortSignal.any([cancel, t]) : t
 }
 
+/** Steps counted for a run and the detached code it starts without waiting ($async). */
+interface Budget {
+  steps: number
+}
+
 export class Ctx {
-  steps = 0
+  /** Shared with $async forks, so a loop of $async cannot multiply the step limit. */
+  private budget: Budget = { steps: 0 }
   depth = 0
   readonly started = performance.now()
+  /**
+   * When this run's time is up, checked on every step: a synchronous run never yields to the event
+   * loop, so the timeout signal alone could not stop it before it finished.
+   */
+  deadlineAt = Number.POSITIVE_INFINITY
   readonly functions = new Map<string, LocalFunction>()
   scope: Scope
   readonly limits: Limits
@@ -65,6 +76,16 @@ export class Ctx {
     this.limits = limits
     this.data = data
     this.env = { ...env, resources: env.resources ?? globalResources, net: env.net ?? defaultNet }
+    if (this.env.timeout) this.deadlineAt = this.started + this.env.timeout
+  }
+
+  get steps(): number {
+    return this.budget.steps
+  }
+
+  /** Milliseconds left before this run's deadline (Infinity without a timeout). */
+  remaining(): number {
+    return this.deadlineAt - performance.now()
   }
 
   get resources(): Resources {
@@ -87,10 +108,14 @@ export class Ctx {
    * happened to be in (a $loop body, a local function) by the time it ran, and an interval would die
    * with the deadline of the run that started it.
    */
-  fork(): Ctx {
+  fork(options: { scope?: Scope; shareSteps?: boolean } = {}): Ctx {
     const limits = { ...this.limits, signal: deadline(this.env.cancel, this.env.timeout) }
-    const c = new Ctx(this.scope, limits, this.data, this.env)
+    const c = new Ctx(options.scope ?? this.scope, limits, this.data, this.env)
     for (const [k, v] of this.functions) c.functions.set(k, v)
+    // code started without waiting runs right after its caller, before any timer could fire: it
+    // takes its steps from the same budget, or a loop of $async would freeze the bot a step limit
+    // at a time
+    if (options.shareSteps) c.budget = this.budget
     return c
   }
 
@@ -100,10 +125,12 @@ export class Ctx {
   }
 
   step(span?: Span): void {
-    if (++this.steps > this.limits.maxSteps) {
+    if (++this.budget.steps > this.limits.maxSteps) {
       throw new DefeatError(`Step limit of ${this.limits.maxSteps} exceeded`, span)
     }
     if (this.limits.signal?.aborted) throw new DefeatError("Run aborted", span)
+    if (performance.now() > this.deadlineAt)
+      throw new DefeatError(`Run aborted: over its time limit of ${this.env.timeout} ms`, span)
   }
 }
 

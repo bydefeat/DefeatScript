@@ -135,11 +135,13 @@ export default defineModule({
       name: "$react",
       args: [arg.string().rest()],
       run: async (ctx, emojis) => {
-        const { message, client } = discord(ctx)
+        const { client } = discord(ctx)
+        // there is nothing to react to without a message (an interaction, a schedule)
+        const message = currentMessage(ctx, "$react")
         const channel = contextChannel(ctx, "$react")
         for (const emoji of emojis) {
           const e = encodeURIComponent(emoji.replace(/^<a?:/, "").replace(/>$/, ""))
-          await client.rest.request("PUT", `/channels/${channel}/messages/${message?.id}/reactions/${e}/@me`)
+          await client.rest.request("PUT", `/channels/${channel}/messages/${message.id}/reactions/${e}/@me`)
         }
       },
     }),

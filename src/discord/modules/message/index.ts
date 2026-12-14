@@ -1,10 +1,20 @@
 import { Buffer } from "node:buffer"
 import type { APIEmbed, APIMessage, APIUser } from "discord-api-types/v10"
-import { arg, type Ctx, defineFunction, defineModule, then, type Value } from "@/core"
+import {
+  arg,
+  type Ctx,
+  DefeatError,
+  defineFunction,
+  defineModule,
+  guardedFetch,
+  readBody,
+  then,
+  type Value,
+} from "@/core"
 import { parseDuration } from "@/core/stdlib/time"
 import type { DefeatClient } from "@/discord/client"
-import { Container } from "@/discord/container"
 import { contextChannel, discord } from "@/discord/data"
+import { resetContainer } from "@/discord/shared/channel"
 import {
   count,
   eventField,
@@ -77,22 +87,31 @@ const TOP_LEVEL = [1, 9, 10, 12, 13, 14, 17]
 const row = (components: Value[]) => ({ type: 1, components })
 const isTop = (v: Value | undefined) => TOP_LEVEL.includes((v as { type?: number } | null)?.type ?? 0)
 
-const fetchFiles = (msg: Pick<APIMessage, "attachments">) =>
+/** Downloads a message's attachments through the network policy: the URLs may come from a script's JSON. */
+const fetchFiles = (ctx: Ctx, msg: Pick<APIMessage, "attachments">) =>
   Promise.all(
-    msg.attachments.map(async (a) => ({
-      name: a.filename,
-      data: new Uint8Array(await (await fetch(a.url)).arrayBuffer()),
-    })),
+    msg.attachments.map(async (a) => {
+      const res = await guardedFetch(a.url, {}, ctx.env.net, ctx.limits.signal)
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {})
+        throw new DefeatError(`Could not download attachment ${a.filename} (HTTP ${res.status})`)
+      }
+      return { name: a.filename, data: await readBody(res, ctx.env.net.maxBytes) }
+    }),
   )
 
 const loadSnapshot = async (ctx: Ctx, msg: Partial<APIMessage>) => {
   const { container } = discord(ctx)
   container.embeds.push(...(msg.embeds ?? []))
   container.components.push(...(msg.components ?? []))
-  container.files.push(...(await fetchFiles({ attachments: msg.attachments ?? [] })))
+  container.files.push(...(await fetchFiles(ctx, { attachments: msg.attachments ?? [] })))
   const stickers = (msg.sticker_items ?? []).map((s) => s.id)
   if (stickers.length) container.extra.sticker_ids = [...((container.extra.sticker_ids as string[]) ?? []), ...stickers]
 }
+
+/** A custom emoji, or one whole emoji sequence (the v flag's RGI_Emoji, which the type target does not know). */
+const unicodeSets: string = "gv"
+const EMOJI_SEQUENCE = new RegExp(String.raw`<a?:\w+:(\d+)>|\p{RGI_Emoji}`, unicodeSets)
 
 export default defineModule({
   name: "message",
@@ -176,9 +195,8 @@ export default defineModule({
       run: (ctx, c, m, sep, returnIds) =>
         then(findMessage(ctx, "$messageEmojis", c, m), (msg) =>
           list(
-            [...msg.content.matchAll(/<a?:\w+:(\d+)>|([\p{Emoji_Presentation}\p{Extended_Pictographic}])/gu)]
-              .map((x) => x[returnIds ? 1 : 0])
-              .filter((x): x is string => !!x),
+            // whole emoji sequences (skin tones, flags, families, keycaps), not their code points
+            [...msg.content.matchAll(EMOJI_SEQUENCE)].map((x) => x[returnIds ? 1 : 0]).filter((x): x is string => !!x),
             sep,
           ),
         ),
@@ -216,7 +234,13 @@ export default defineModule({
       name: "$messageExists",
       args: [arg.string(), arg.string()],
       run: async (ctx, c, id) =>
-        /^\d{16,23}$/.test(id) && ok(discord(ctx).client.rest.request("GET", `/channels/${c}/messages/${id}`)),
+        /^\d{16,23}$/.test(id) &&
+        ok(
+          discord(ctx).client.rest.request(
+            "GET",
+            `/channels/${contextChannel(ctx, "$messageExists", c)}/messages/${id}`,
+          ),
+        ),
     }),
     defineFunction({
       name: "$getMessage",
@@ -471,7 +495,8 @@ export default defineModule({
         if (content) container.content = content
         const { message_reference: _, ...body } = container.payload() ?? {}
         const files = container.files
-        Object.assign(container, new Container())
+        // the output channel chosen with $useChannel stays
+        resetContainer(ctx)
         return ok(client.rest.request("PATCH", `/channels/${channel}/messages/${id}`, body, undefined, files))
       },
     }),

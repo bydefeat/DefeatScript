@@ -16,11 +16,13 @@ export function check(ast: Part[], registry: Registry, source: string, options: 
     for (const p of parts) if (p.kind === "call") visitCall(p)
   }
 
+  // suggestions cost a comparison with every function name: a few are plenty
+  let suggestions = 0
   const visitCall = (c: Call) => {
     const given = c.args ?? []
     const def = registry.get(c.name)
     if (!def) {
-      const hint = suggest(c.name, registry.names())
+      const hint = suggestions++ < 20 ? suggest(c.name, registry.names()) : undefined
       report(`Unknown function ${c.name}${hint ? `, did you mean ${hint}?` : ""}`, c)
       given.forEach(visit)
       return
@@ -78,7 +80,10 @@ export function check(ast: Part[], registry: Registry, source: string, options: 
 function suggest(name: string, names: Iterable<string>): string | undefined {
   let best: string | undefined
   let bestDistance = 3
+  if (name.length > 64) return undefined
   for (const candidate of names) {
+    // the distance is at least the difference in length
+    if (Math.abs(candidate.length - name.length) >= bestDistance) continue
     const d = distance(name.toLowerCase(), candidate.toLowerCase())
     if (d < bestDistance) {
       best = candidate

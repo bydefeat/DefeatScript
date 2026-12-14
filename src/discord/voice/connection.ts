@@ -213,7 +213,7 @@ export class VoiceConnection {
         (op, data) => {
           if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(Uint8Array.of(op, ...data))
         },
-        (e) => (this.client.options.onError ?? console.error)(e),
+        (e) => this.client.report(e),
       )
     ws.onopen = () => {
       if (resume)
@@ -236,7 +236,7 @@ export class VoiceConnection {
         this.seqAck = ((data[0] as number) << 8) | (data[1] as number)
         this.dave?.onBinary(data[2] as number, data.subarray(3))
       } catch (error) {
-        ;(this.client.options.onError ?? console.error)(error)
+        this.client.report(error)
       }
     }
     ws.onclose = (e) => {
@@ -408,7 +408,7 @@ export class VoiceConnection {
         await sleep(next - performance.now())
       }
     } catch (e) {
-      if (!track.stopped) (this.client.options.onError ?? console.error)(e)
+      if (!track.stopped) this.client.report(e)
     } finally {
       void packets.return(undefined)
       if (talking && (this.track === track || !this.track)) await this.silence()
@@ -435,7 +435,7 @@ export class VoiceConnection {
     const source = this.queue.shift()
     if (source)
       this.play(source).catch((e) => {
-        ;(this.client.options.onError ?? console.error)(e)
+        this.client.report(e)
         this.next()
       })
   }

@@ -28,6 +28,15 @@ const failure = (e: unknown, timeout: number) =>
 export const routeKey = (method: string, path: string) =>
   `${method} ${path.replace(/(?<!\/(?:channels|guilds|webhooks))\/\d{16,20}/g, "/:id")}`
 
+/** Whether text holds a control character (U+0000-U+001F or U+007F) */
+const hasControl = (text: string): boolean => {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c < 0x20 || c === 0x7f) return true
+  }
+  return false
+}
+
 export class Rest {
   private readonly token: string
   private readonly api: string
@@ -62,7 +71,9 @@ export class Rest {
     headers?: Record<string, string>,
     files?: FileUpload[],
   ): Promise<T> {
-    if (/[#\\]|\?.*\/|(^|\/)(\.|%2e){1,2}(\/|\?|$)/i.test(path))
+    // control characters are dropped by the URL parser before it resolves dot segments, so ".\t." would
+    // become ".." after the check; encoded slashes and backslashes could be decoded by a proxy
+    if (hasControl(path) || /[#\\]|%2f|%5c|\?.*\/|(^|\/)(\.|%2e){1,2}(\/|\?|$)/i.test(path))
       return Promise.reject(new Error(`Invalid Discord API path: ${path}`))
     let guarded: void | Promise<void>
     try {

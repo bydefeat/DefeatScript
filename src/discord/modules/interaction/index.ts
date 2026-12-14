@@ -392,6 +392,7 @@ export default defineModule({
       args: [arg.string(), arg.string(), arg.lazyExpr(), arg.lazy(), arg.string()],
       run: async (ctx, _channel, message, filter, code, time) => {
         const i = await waitEvent<Interaction>(
+          discord(ctx).client,
           "INTERACTION_CREATE",
           (x) => x.type === 3 && x.message?.id === message && filterWith(ctx, filter)(x),
           parseDuration(time),
@@ -404,6 +405,7 @@ export default defineModule({
       args: [arg.string(), arg.string(), arg.lazyExpr(), arg.string()],
       run: async (ctx, channel, variable, filter, time) => {
         const m = await waitEvent<APIMessage>(
+          discord(ctx).client,
           "MESSAGE_CREATE",
           async (x) => {
             if (x.channel_id !== channel) return false
@@ -423,6 +425,7 @@ export default defineModule({
         if (!own || !canModal(own)) return false
         const user = (own.member?.user ?? own.user)?.id
         const i = await waitEvent<Interaction>(
+          discord(ctx).client,
           "INTERACTION_CREATE",
           (x) => x.type === 5 && x.data?.custom_id === id && (x.member?.user ?? x.user)?.id === user,
           parseDuration(time),

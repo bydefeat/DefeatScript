@@ -227,22 +227,25 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
   - `unsafe` functions need `allowUnsafe`. They are refused when the script is compiled, not when it runs.
   - `$eval` compiles its text without unsafe functions even when `allowUnsafe` is on, because that text is usually user input.
 - **Limits.**
-  - A run stops after 100 000 steps.
-  - Calls nest at most 200 levels deep.
-  - `timeout` bounds its time.
-  - One call cannot build strings over 10 million characters or arrays over 1 million items.
+  - A run stops after 100 000 steps. `$async` code takes its steps from the same budget, so a loop of `$async` cannot multiply it.
+  - Calls nest at most 200 levels deep, and one condition holds at most 1 000 operators.
+  - `timeout` bounds its time, and is checked on every step: a run that never waits still stops on time.
+  - No call returns, and no text joins into, a string over 10 million characters or an array over 1 million items. `$inflate` stops at that size while it unpacks, and big integers stop at about 24 000 digits.
 - **Network.**
   - Every URL a script fetches is checked after DNS resolution, and checked again on every redirect.
   - Private, loopback and link-local addresses are refused unless `allowPrivateNetwork` is set.
   - Plain `http` connects to the address that was checked, so a host name that changes its answer (DNS rebinding) cannot reach an internal service such as cloud metadata. Over `https` such a host fails certificate validation. Behind an `HTTP_PROXY` the proxy resolves names instead.
   - A redirect to another origin drops `Authorization`, `Cookie` and `Proxy-Authorization`.
   - Response bodies are capped at 25 MiB.
-- **Regex.** A JavaScript regex cannot be interrupted. Patterns like `(a+)+$`, `(a|a)*$` or `\w*\w*\w*x` take exponential or high polynomial time on text that almost matches. `$replaceRegex` therefore runs any pattern that can backtrack, on text longer than 20 characters, in a worker thread. The bot waits for that worker at most `regexLimits.timeout` (250 ms, exported from `@bydefeat/defeatscript/core`), then stops it and reports an error. Where worker threads are unavailable it falls back to refusing nested quantifiers.
+  - `$ws` resolves the host again when it connects, so plain `ws://` is allowed only to IP addresses; use `wss://` for host names. `allowPrivateNetwork` lifts this.
+- **Regex.** A JavaScript regex cannot be interrupted. Patterns like `(a+)+$`, `(a|a)*$` or `\w*\w*\w*x` take exponential or high polynomial time on text that almost matches. `$replaceRegex` therefore runs any pattern that can backtrack (one with `*`, `+`, `?`, `{` or `|`), on text of any length, in a worker thread. The bot waits for that worker at most `regexLimits.timeout` (250 ms, exported from `@bydefeat/defeatscript/core`) or what is left of the run's `timeout`, then stops it and reports an error. Where worker threads are unavailable it falls back to refusing nested quantifiers.
 - **Sandbox.** With `sandbox: true` each guild's scripts act as if the bot were only in that guild:
   - Discord requests and gateway commands must target that guild. This includes the script's reply and its `$deleteIn`, and scheduled code, which runs as the guild that scheduled it.
   - Channels named in a request body must be that guild's too: a reply or forward's `message_reference`, a voice move's or stage's `channel_id`, and a follow's `webhook_channel_id`.
   - DM channels take only a new message, typing and a look at the channel. Another guild's scripts cannot read a user's DM history with the bot, or edit or delete the bot's messages there.
-  - The cache shows only that guild: `$guildCount`, `$guildNames`, channel and emoji lookups, and so on.
+  - The cache shows only that guild: `$guildCount`, `$guildNames`, `$botCount`, channel, user and emoji lookups, and so on.
+  - Each DM channel is a tenant of its own. `$awaitMessage`, `$awaitComponent` and `$awaitModalSubmit` only see events of the script's own guild, or of its own DM.
+  - Timers and sockets are kept per guild (and per DM), and invites are checked to belong to the guild before they are deleted.
   - Guild arguments that name another guild are refused.
   - Stored variables are kept per guild, and DefeatDB data is too.
   - Admin functions (the bot's profile and status, global commands, `$botDestroy`, ...) and unsafe functions are refused at compile time.
@@ -279,6 +282,12 @@ await run(compile("Hello $toUpperCase[world]!", registry)) // "Hello WORLD!"
 - Guild variables used in a DM now belong to that DM channel instead of being shared by every DM.
 - After `$defer`, the "thinking…" message is no longer deleted when the script ends without a reply. `$async` code, timers and `$schedule` can still answer it.
 - Under `sandbox`, DM channels accept only sending, and the cache shows a script only its own guild.
+- Under `sandbox`, each DM channel is its own tenant: stored keys of DM scripts move from the prefix `tenant:dm:` to `tenant:dm-<channel id>:`, and DefeatDB data follows. Data saved in DMs before the upgrade is not visible there any more.
+- `1.50 == $get[x]` is now true when `x` holds the text `1.50`: a number and a text that spells the same number are equal.
+- Text such as `$get[file].txt` keeps `.txt` when the value is text; before, it was read as a property and lost.
+- JSON integers too large for a number (snowflakes) are kept as their exact digits, as text.
+- A local function's parameters no longer overwrite a variable of the same name where the function was defined, and `$setTimeout`/`$setInterval` code sees the variables of the place it was set (a `$loop`'s variable included).
+- `$ws` refuses plain `ws://` to host names unless `allowPrivateNetwork` is set.
 
 ## Development
 

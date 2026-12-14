@@ -41,9 +41,12 @@ export default defineModule({
           scheduled_end_time: parseDate(end),
           image: (await image(ctx, cover)) ?? undefined,
         }
-        const res = await request<APIGuildScheduledEvent>(ctx, "POST", `/guilds/${guild}/scheduled-events`, body).catch(
-          () => null,
-        )
+        const res = await request<APIGuildScheduledEvent>(
+          ctx,
+          "POST",
+          `/guilds/${contextGuild(ctx, "$createScheduledEvent", guild)}/scheduled-events`,
+          body,
+        ).catch(() => null)
         return res?.id ?? null
       },
     }),
@@ -69,13 +72,23 @@ export default defineModule({
           scheduled_end_time: parseDate(end),
           image: (await image(ctx, cover)) ?? undefined,
         }
-        return ok(request(ctx, "PATCH", `/guilds/${guild}/scheduled-events/${id}`, body))
+        return ok(
+          request(
+            ctx,
+            "PATCH",
+            `/guilds/${contextGuild(ctx, "$editScheduledEvent", guild)}/scheduled-events/${id}`,
+            body,
+          ),
+        )
       },
     }),
     defineFunction({
       name: "$deleteScheduledEvent",
       args: [arg.string(), arg.string()],
-      run: (ctx, guild, id) => ok(request(ctx, "DELETE", `/guilds/${guild}/scheduled-events/${id}`)),
+      run: (ctx, guild, id) =>
+        ok(
+          request(ctx, "DELETE", `/guilds/${contextGuild(ctx, "$deleteScheduledEvent", guild)}/scheduled-events/${id}`),
+        ),
     }),
     defineFunction({
       name: "$getScheduledEvent",

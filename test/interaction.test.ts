@@ -131,11 +131,11 @@ describe("interaction pipeline", () => {
   })
 
   test("awaits a message", async () => {
-    const { discord } = await start([{ name: "ask", code: "$awaitMessage[200;m;$env[m]==8;1s]" }])
+    const { discord, client } = await start([{ name: "ask", code: "$awaitMessage[200;m;$env[m]==8;1s]" }])
     discord.message("!ask")
     await sleep(50)
-    notify("MESSAGE_CREATE", { id: "7", channel_id: "200" })
-    notify("MESSAGE_CREATE", { id: "8", channel_id: "200" })
+    notify(client, "MESSAGE_CREATE", { id: "7", channel_id: "200" })
+    notify(client, "MESSAGE_CREATE", { id: "8", channel_id: "200" })
     await waitFor(() => discord.posts.length === 1)
     expect(discord.posts[0]?.body.content).toBe("8")
   })

@@ -1,6 +1,6 @@
 import type { APIAutoModerationRule, GatewayAutoModerationActionExecutionDispatchData } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction, defineModule } from "@/core"
-import { discord } from "@/discord/data"
+import { contextGuild, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import {
   AutomodActionProps,
@@ -62,7 +62,11 @@ const execution = (name: string, get: (e: GatewayAutoModerationActionExecutionDi
     },
   })
 const rule = (ctx: Ctx, guild: string, id: string) =>
-  request<APIAutoModerationRule>(ctx, "GET", `/guilds/${guild}/auto-moderation/rules/${id}`)
+  request<APIAutoModerationRule>(
+    ctx,
+    "GET",
+    `/guilds/${contextGuild(ctx, "$getAutomodRule", guild)}/auto-moderation/rules/${id}`,
+  )
 
 export default defineModule({
   name: "automod",
@@ -102,7 +106,7 @@ export default defineModule({
         const res = await request<APIAutoModerationRule>(
           ctx,
           "POST",
-          `/guilds/${guild}/auto-moderation/rules`,
+          `/guilds/${contextGuild(ctx, "$createAutomodRule", guild)}/auto-moderation/rules`,
           body,
           reason,
         ).catch(failed(null))
@@ -126,14 +130,30 @@ export default defineModule({
           event_type: event ? indexOf("AutoModerationRuleEventType", event, 1) : undefined,
           enabled,
         }
-        return ok(request(ctx, "PATCH", `/guilds/${guild}/auto-moderation/rules/${id}`, body, reason))
+        return ok(
+          request(
+            ctx,
+            "PATCH",
+            `/guilds/${contextGuild(ctx, "$editAutomodRule", guild)}/auto-moderation/rules/${id}`,
+            body,
+            reason,
+          ),
+        )
       },
     }),
     defineFunction({
       name: "$deleteAutomodRule",
       args: [arg.string(), arg.string(), arg.string().optional()],
       run: (ctx, guild, id, reason) =>
-        ok(request(ctx, "DELETE", `/guilds/${guild}/auto-moderation/rules/${id}`, undefined, reason)),
+        ok(
+          request(
+            ctx,
+            "DELETE",
+            `/guilds/${contextGuild(ctx, "$deleteAutomodRule", guild)}/auto-moderation/rules/${id}`,
+            undefined,
+            reason,
+          ),
+        ),
     }),
     defineFunction({
       name: "$getAutomodRule",

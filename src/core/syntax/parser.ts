@@ -19,6 +19,8 @@ const isIdent = (c: number) => isIdentStart(c) || (c >= 48 && c <= 57)
  * overflowing the stack somewhere further on.
  */
 export const MAX_NESTING = 200
+/** Operators in one condition: `a && b && …` nests one level per operator */
+const MAX_OPERATORS = 1000
 
 export function parse(source: string): Part[] {
   return new Parser(source).parts(false)
@@ -150,6 +152,7 @@ export function parseExpr(parts: Part[], source?: string): Expr {
   const tokens = tokenize(parts)
   let k = 0
   let parens = 0
+  let operators = 0
   const fail = (message: string, t: Token | undefined): never => {
     const last = parts[parts.length - 1]
     throw new DefeatError(message, t?.span ?? (last && { start: last.span.end, end: last.span.end }), source)
@@ -183,6 +186,8 @@ export function parseExpr(parts: Part[], source?: string): Expr {
       if (t?.kind !== "op") break
       const p = PRECEDENCE[t.op]
       if (p === undefined || p <= min) break
+      // a chain of operators nests as deep as it is long, in the parser and when it runs
+      if (++operators > MAX_OPERATORS) return fail(`More than ${MAX_OPERATORS} operators in one condition`, t)
       k++
       const right = binary(p)
       left = {

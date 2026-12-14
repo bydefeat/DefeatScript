@@ -144,6 +144,52 @@ describe("gateway reliability", () => {
     expect(gaps[2] as number).toBeGreaterThan(gaps[0] as number)
   })
 
+  test("after a long outage only one socket comes back, with one identify", async () => {
+    // a port nothing listens on yet
+    const probe = Bun.serve({ port: 0, fetch: () => new Response("") })
+    const port = probe.port
+    probe.stop(true)
+    const before = Gateway.helloTimeout
+    Gateway.helloTimeout = 20
+    const gateway = new Gateway({
+      token: "t",
+      intents: 0,
+      url: `ws://localhost:${port}`,
+      onDispatch: () => {},
+      onError: () => {},
+      reconnectDelay: 5,
+    })
+    let open = 0
+    let identifies = 0
+    try {
+      gateway.connect()
+      // long enough for the backoff to outgrow the hello timeout several times
+      await sleep(700)
+      const server = Bun.serve({
+        port,
+        fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("no", { status: 400 })),
+        websocket: {
+          open: (ws) => {
+            open++
+            ws.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 60_000 } }))
+          },
+          close: () => void open--,
+          message: (_ws, raw) => {
+            if ((JSON.parse(String(raw)) as { op: number }).op === 2) identifies++
+          },
+        },
+      })
+      servers.push(server)
+      await waitFor(() => identifies >= 1, 5000)
+      await sleep(300)
+      expect(open).toBe(1)
+      expect(identifies).toBe(1)
+    } finally {
+      gateway.destroy()
+      Gateway.helloTimeout = before
+    }
+  })
+
   test("frames that are not JSON are ignored rather than thrown", async () => {
     const { discord, client, errors } = await start([{ name: "ping", code: "pong" }])
     discord.sockets.at(-1)?.send("not json{")

@@ -67,7 +67,7 @@ export const loadFile = async (ctx: Ctx, src: string): Promise<{ data: Uint8Arra
     if (!res.ok) throw new DefeatError(`Could not download ${src} (${res.status})`)
     return { data: await readBody(res, ctx.env.net.maxBytes), type: res.headers.get("content-type") ?? "image/png" }
   }
-  if (!discord(ctx).client.options.allowUnsafe)
+  if (!discord(ctx).client.compileOptions.allowUnsafe)
     throw new DefeatError(`Reading local files needs allowUnsafe, use an http(s) URL instead of ${src}`)
   return { data: new Uint8Array(await readFile(src)), type: MIME[extname(src).toLowerCase()] ?? "image/jpeg" }
 }

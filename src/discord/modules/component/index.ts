@@ -53,7 +53,8 @@ const button = (id: string, label: string, style: string, emo?: string, disabled
   else if (s === 6) btn.sku_id = id
   else btn.custom_id = id
   if (s !== 6) {
-    btn.label = label
+    // Discord refuses an empty label: a button may have an emoji only
+    if (label) btn.label = label
     if (emo) btn.emoji = emoji(emo)
   }
   return btn
@@ -102,8 +103,6 @@ function* walk(comps: Comp[]): Generator<Comp> {
     if (c.accessory) yield c.accessory
   }
 }
-
-const rows = (comps: Comp[]) => comps.filter((c) => c.type === 1 && c.components)
 
 const lastComponent = (ctx: Ctx) => {
   const b = build(ctx)
@@ -169,14 +168,26 @@ const setDisabled = (list: (Comp | undefined)[], disabled: boolean, onlyButtons:
 
 const findButton = (comps: Comp[], id: string) => [...walk(comps)].find((c) => c.type === 2 && c.custom_id === id)
 
-const removeById = (comps: Comp[], id: string): Comp | undefined => {
-  for (const [i, row] of rows(comps).map((r) => [comps.indexOf(r), r] as const)) {
-    const n = row.components?.findIndex((c) => c.custom_id === id) ?? -1
-    if (n === -1) continue
-    if (row.components?.length === 1) comps.splice(i, 1)
-    else row.components?.splice(n, 1)
-    return row
+/**
+ * Removes the component with this custom ID wherever it is: a top-level row, or a row inside a
+ * container or section (Components V2). A row left empty goes too. Returns the list it was in.
+ */
+const removeById = (comps: Comp[], id: string): { parent: Comp; emptied: boolean } | undefined => {
+  for (let i = 0; i < comps.length; i++) {
+    const c = comps[i] as Comp
+    const list = c.components
+    if (!list) continue
+    const n = list.findIndex((x) => x.custom_id === id)
+    if (n !== -1) {
+      list.splice(n, 1)
+      const emptied = c.type === 1 && list.length === 0
+      if (emptied) comps.splice(i, 1)
+      return { parent: c, emptied }
+    }
+    const inner = removeById(list, id)
+    if (inner) return inner
   }
+  return undefined
 }
 
 type MenuEdit = [string?, boolean?, number?, number?]
@@ -468,8 +479,13 @@ export default defineModule({
       args: [...msgArgs, ...buttonArgs],
       run: (ctx, channel, message, id, label, style, emo, disabled) =>
         editMessage(ctx, channel, message, (comps) => {
+          const btn = button(id, label, style, emo, disabled)
           const last = comps.at(-1)
-          if (last?.type === 1) last.components?.push(button(id, label, style, emo, disabled))
+          // a row holds five buttons and no select menu; otherwise the button starts a new row
+          const fits =
+            last?.type === 1 && (last.components ?? []).length < 5 && last.components?.every((c) => c.type === 2)
+          if (fits) last.components?.push(btn)
+          else comps.push({ type: 1, components: [btn] })
         }),
     }),
     ...selectFunctions("string", "String"),
@@ -687,8 +703,8 @@ export default defineModule({
       run: (ctx, id) => {
         const b = build(ctx)
         const comps = discord(ctx).container.components as Comp[]
-        const row = removeById(comps, id)
-        if (row && row === b.row && !comps.includes(row)) b.row = undefined
+        const removed = removeById(comps, id)
+        if (removed?.emptied && removed.parent === b.row) b.row = undefined
       },
     }),
     defineFunction({

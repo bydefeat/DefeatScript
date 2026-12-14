@@ -30,15 +30,48 @@ const setPath = (v: Value | undefined, keys: string[], value: Value | undefined)
     else copy[Number(key)] = next
     return copy
   }
-  const copy: Record<string, Value> = isContainer(v) && !Array.isArray(v) ? { ...v } : {}
+  // a name on an array would turn the whole array into an object holding only that name
+  if (Array.isArray(v)) {
+    if (next === undefined) return v as Value
+    throw new DefeatError(`"${key}" is not an index of an array`)
+  }
+  const copy: Record<string, Value> = isContainer(v) ? { ...(v as Record<string, Value>) } : {}
   if (next === undefined) delete copy[key]
   else copy[key] = next
   return copy
 }
 
+/**
+ * The JSON text with every integer too large for a number (snowflakes, 64-bit ids) put in quotes, so
+ * it parses to its exact digits instead of a rounded number. Strings in the JSON are left alone.
+ */
+const quoteBigIntegers = (text: string): string => {
+  if (!/\d{16}/.test(text)) return text
+  let out = ""
+  let last = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c === 34) {
+      // skip a string, escapes included
+      for (i++; i < text.length && text.charCodeAt(i) !== 34; i++) if (text.charCodeAt(i) === 92) i++
+      continue
+    }
+    if (c !== 45 && (c < 48 || c > 57)) continue
+    let end = i + 1
+    while (end < text.length && /[\d.eE+-]/.test(text.charAt(end))) end++
+    const token = text.slice(i, end)
+    if (/^-?\d{16,}$/.test(token) && !Number.isSafeInteger(Number(token))) {
+      out += `${text.slice(last, i)}"${token}"`
+      last = end
+    }
+    i = end - 1
+  }
+  return out + text.slice(last)
+}
+
 const parse = (text: string): Value => {
   try {
-    return JSON.parse(text)
+    return JSON.parse(quoteBigIntegers(text))
   } catch {
     throw new DefeatError("Invalid JSON")
   }
@@ -47,7 +80,7 @@ const parse = (text: string): Value => {
 export const parseJSON = (v: Value): Value => {
   if (typeof v !== "string") return v
   try {
-    return JSON.parse(v)
+    return JSON.parse(quoteBigIntegers(v))
   } catch {
     return v
   }

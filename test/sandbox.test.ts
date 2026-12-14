@@ -114,7 +114,6 @@ describe("sandbox", () => {
       ["PUT", "/applications/1/commands"],
       ["POST", "/guilds"],
       ["DELETE", "/users/@me/guilds/401"],
-      ["DELETE", "/invites/abc"],
     ])
       expect(await refused(m as string, p as string)).toBe(true)
     client.destroy()
@@ -166,6 +165,22 @@ describe("sandbox", () => {
     expect(client.tenantOf({ event: { id: "400", name: "x" } }, "guildUpdate")).toEqual({ guild: "400" })
     expect(client.tenantOf({ event: { id: "5", guild_id: "400" } }, "channelUpdate")).toEqual({ guild: "400" })
     expect(client.tenantOf({ tenant: { guild: "7" }, event: { guild_id: "400" } })).toEqual({ guild: "7" })
+    client.destroy()
+  })
+
+  test("an invite can be deleted only when it belongs to the guild", async () => {
+    const client = new DefeatClient({ token: "t", sandbox: true })
+    const guilds: Record<string, string> = { mine: "400", theirs: "401" }
+    client.rest.request = (async (_m: string, path: string) => ({
+      guild: { id: guilds[path.split("/").pop() as string] },
+    })) as never
+    const allowed = (path: string) =>
+      checkRequest(client, { guild: "400" }, "DELETE", path).then(
+        () => true,
+        () => false,
+      )
+    expect(await allowed("/invites/mine")).toBe(true)
+    expect(await allowed("/invites/theirs")).toBe(false)
     client.destroy()
   })
 

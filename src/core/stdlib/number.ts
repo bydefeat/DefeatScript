@@ -51,7 +51,7 @@ export default defineModule({
     defineFunction({
       name: "$intToHex",
       args: [arg.number()],
-      run: (_ctx, n) => n.toString(16).padStart(6, "0"),
+      run: (_ctx, n) => (n < 0 ? `-${(-n).toString(16).padStart(6, "0")}` : n.toString(16).padStart(6, "0")),
     }),
     defineFunction({
       name: "$parseInt",

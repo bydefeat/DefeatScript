@@ -119,9 +119,15 @@ export class Registry {
   }
 
   add(...items: (FunctionDef | Module)[]): this {
+    // every name is checked before any is added: a duplicate leaves the registry as it was
+    const seen = new Set<string>()
+    for (const item of items)
+      for (const fn of "functions" in item ? item.functions : [item]) {
+        if (this.fns.has(fn.name) || seen.has(fn.name)) throw new DefeatError(`Function ${fn.name} is already defined`)
+        seen.add(fn.name)
+      }
     for (const item of items) {
       for (const fn of "functions" in item ? item.functions : [item]) {
-        if (this.fns.has(fn.name)) throw new DefeatError(`Function ${fn.name} is already defined`)
         this.fns.set(fn.name, fn)
         if ("functions" in item) this.modules.set(fn.name, item.name)
       }

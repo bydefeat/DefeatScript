@@ -11,7 +11,7 @@ const voice = (ctx: Ctx, fn: string, guild: string | undefined) => {
 }
 
 const source = (ctx: Ctx, fn: string, src: string) => {
-  if (!/^https?:\/\//.test(src) && !discord(ctx).client.options.allowUnsafe)
+  if (!/^https?:\/\//.test(src) && !discord(ctx).client.compileOptions.allowUnsafe)
     throw new DefeatError(`${fn} reads local files only with allowUnsafe, use an http(s) URL`)
   return src
 }
