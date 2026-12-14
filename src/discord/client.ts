@@ -10,6 +10,7 @@ import {
   type CompileOptions,
   type Ctx,
   compile,
+  DefeatError,
   defaultNet,
   type FunctionDef,
   type MaybePromise,
@@ -33,7 +34,8 @@ import { withRun } from "@/discord/failures"
 import { Gateway } from "@/discord/gateway"
 import { handleInteraction, notify, stopWaiting, syncCommands } from "@/discord/interactions"
 import { builtinModules } from "@/discord/modules"
-import { Rest } from "@/discord/rest"
+import { Quotas, type TenantLimits } from "@/discord/quota"
+import { type RateLimitInfo, Rest } from "@/discord/rest"
 import {
   asFramework,
   checkGateway,
@@ -121,11 +123,21 @@ export interface ClientOptions {
   extensions?: Extension[]
   applicationCommands?: string
   onError?: (error: unknown) => void
+  /**
+   * Under sandbox: what each guild (and each DM) may use, so one server cannot take the bot's shared
+   * capacity from the others. Defaults: 300 Discord requests a minute, 25 runs at once, 10 000 stored
+   * keys and 10 MB of them. Infinity turns a limit off.
+   */
+  tenantLimits?: Partial<TenantLimits>
+  /** Told of every rate limit Discord answers with (429), for logs and metrics */
+  onRateLimit?: (info: RateLimitInfo) => void
 }
 
 export class DefeatClient {
   readonly registry: Registry
   readonly rest: Rest
+  /** Under sandbox: each guild's use of its tenantLimits */
+  readonly quotas: Quotas
   /** The store as configured; scripts see it through store, which is per guild under sandbox. */
   readonly baseStore: Store
   private readonly tenantStores = new Map<string, Store>()
@@ -155,11 +167,16 @@ export class DefeatClient {
       .add(...(options.functions ?? []))
     this.customEvents = new Set(extensions.flatMap((e) => e.events ?? []))
     this.rest = new Rest(options.token, options.api)
+    this.rest.onRateLimit = options.onRateLimit
+    this.rest.onWarning = (message) => this.report(new DefeatError(message))
+    this.quotas = new Quotas(options.tenantLimits)
     this.baseStore = options.store ?? extensions.find((e) => e.store)?.store ?? memoryStore()
     if (options.sandbox)
       this.rest.guard = (method, path, body) => {
         const tenant = currentTenant()
-        return tenant ? checkRequest(this, tenant, method, path, body) : undefined
+        if (!tenant) return undefined
+        this.quotas.request(tenant)
+        return checkRequest(this, tenant, method, path, body)
       }
     this.prefixes = (options.prefixes ?? []).map((p) =>
       p.includes("$") ? compile(p, this.registry, this.compileOptions) : p,
@@ -263,7 +280,7 @@ export class DefeatClient {
     const id = tenantKey(tenant)
     const known = this.tenantStores.get(id)
     if (known) return known
-    const store = tenantStore(this.baseStore, tenant)
+    const store = this.quotas.limitStore(tenantStore(this.baseStore, tenant), tenant)
     // views are cheap to make again: keep the map from growing with every DM channel
     if (this.tenantStores.size >= 1000) this.tenantStores.delete(this.tenantStores.keys().next().value as string)
     this.tenantStores.set(id, store)
@@ -279,7 +296,20 @@ export class DefeatClient {
   runScript(program: Program, data: Record<string, unknown>): MaybePromise<string | null> {
     const options = this.runOptions(data)
     if (!this.options.sandbox) return withRun(() => run(program, options))
-    return withTenant(this.tenantOf(data), () => withRun(() => run(program, options)))
+    const tenant = this.tenantOf(data)
+    return withTenant(tenant, () => {
+      const leave = this.quotas.enter(tenant)
+      let result: MaybePromise<string | null>
+      try {
+        result = withRun(() => run(program, options))
+      } catch (e) {
+        leave()
+        throw e
+      }
+      if (result instanceof Promise) result.then(leave, leave)
+      else leave()
+      return result
+    })
   }
 
   /** The sandbox tenant of an event: the one its data names (schedules), else the guild it belongs to. */

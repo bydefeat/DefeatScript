@@ -8,7 +8,11 @@ $title[Profile]$description[Hello <@$authorID>]$color[#5865F2]$addField[Coins;$g
 
 - **Compiled, checked ahead of time.** Every command is parsed and type-checked when the bot starts, so unknown functions, wrong argument counts and bad enum values fail with a line and column before the bot goes online. `defeat check` runs the same check in CI.
 - **Over 1100 functions** for messages, embeds, components, slash commands, members, roles, channels, threads, polls, voice, webhooks, automod, audit logs, HTTP, JSON, arrays, math, time and more. It also covers 86 gateway events.
-- **No discord.js.** It ships its own gateway client (sharding, resume, reconnect backoff), REST client (per-route rate limits, timeouts, retries of idempotent requests) and cache. Its only dependency is `discord-api-types`.
+- **No discord.js.** It ships its own gateway client (sharding, resume, reconnect backoff), REST client and cache. Its only dependency is `discord-api-types`. The REST client:
+  - follows Discord's rate limit buckets, so routes that share one wait for each other instead of getting 429s;
+  - keeps the whole bot under the global limit of 50 requests a second, interaction callbacks aside;
+  - counts refused requests (401, 403, 429) and pauses before the 10 000 in 10 minutes at which Discord bans the bot's IP for an hour;
+  - times out stalled requests and retries idempotent ones.
 - **Safe by default:**
   - Steps, nesting depth and run time are limited.
   - Functions that touch the host are refused unless you enable them.
@@ -246,6 +250,7 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 | `allowUnsafe` | `false` | Allow `unsafe` functions: files, processes, `$exec`, `$eval` of JavaScript. |
 | `allowPrivateNetwork` | `false` | Let scripts reach localhost, LAN and link-local addresses with `$httpRequest`, `$ws`, image and audio URLs. Off by default, because a script could otherwise read cloud metadata or the host's own services. |
 | `sandbox` | `false` | Confine every script to the guild it runs for, see below. |
+| `tenantLimits` | see below | Under `sandbox`: `{ requests, runs, storeKeys, storeBytes }` each guild (and each DM) may use. `Infinity` turns one off. |
 | `timeout` | none | Milliseconds one script run may take. Timers and `$async` code get the same budget for each of their runs. |
 | `restrictions` | none | `{ userIDs?, guildIDs? }`: only these users or guilds can use the bot. |
 | `allowBots` | `false` | Let messages from bots run commands. |
@@ -254,6 +259,7 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 | `shards` | Discord's recommendation | Number of shards. |
 | `intents` | from the commands | Gateway intents. By default, the ones the command types need. |
 | `onError` | log | Receives errors of commands, events and detached code. |
+| `onRateLimit` | none | Told of every rate limit Discord answers with (429): route, bucket, wait, scope. |
 
 ## Security
 
@@ -285,6 +291,16 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
   - Guild arguments that name another guild are refused.
   - Stored variables are kept per guild, and DefeatDB data is too.
   - Admin functions (the bot's profile and status, global commands, `$botDestroy`, ...) and unsafe functions are refused at compile time.
+  - Each guild (and each DM) has quotas, so one busy or hostile server cannot take the bot's shared capacity from the others. Defaults, changed with `tenantLimits`:
+
+    | Limit | Default | Past it |
+    | --- | --- | --- |
+    | `requests` | 300 Discord requests a minute | the request fails, like any refused request (`$lastError` says why) |
+    | `runs` | 25 script runs at once | the run is refused and reported to `onError` |
+    | `storeKeys` | 10 000 stored keys | the write fails |
+    | `storeBytes` | 10 MB of stored keys and values | the write fails |
+
+    `$sandboxUsage[requests|runs|storeKeys|storeBytes]` and `$sandboxLimit[...]` let a server's scripts see where they stand. Store quotas cover the client's `store`; DefeatDB's own tables are not counted.
 
 ## Command line
 

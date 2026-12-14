@@ -20,6 +20,7 @@ import member from "@/discord/modules/member"
 import mention from "@/discord/modules/mention"
 import message from "@/discord/modules/message"
 import poll from "@/discord/modules/poll"
+import quota from "@/discord/modules/quota"
 import reaction from "@/discord/modules/reaction"
 import role from "@/discord/modules/role"
 import soundboard from "@/discord/modules/soundboard"
@@ -54,6 +55,7 @@ export const builtinModules = [
   mention,
   message,
   poll,
+  quota,
   reaction,
   role,
   soundboard,
