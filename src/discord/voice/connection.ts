@@ -69,7 +69,8 @@ export class VoiceConnection {
   private track?: Track
   private wake?: () => void
   private destroyed = false
-  private loading = 0
+  /** Tracks that are still loading, aborted by stop(), skip() and destroy() */
+  private readonly loads = new Set<AbortController>()
   private dave?: DaveSession
 
   constructor(client: DefeatClient, guild: string) {
@@ -137,16 +138,24 @@ export class VoiceConnection {
 
   async play(source: string): Promise<void> {
     const abort = new AbortController()
-    this.loading++
+    // reachable while the track still loads, so stop() and destroy() can cancel the fetch or ffmpeg
+    this.loads.add(abort)
     let packets: AsyncGenerator<Uint8Array>
     let first: IteratorResult<Uint8Array>
     try {
-      packets = oggPackets(await openAudio(source, abort.signal))
+      packets = oggPackets(await openAudio(source, abort.signal, this.client.netPolicy))
       first = await packets.next()
+    } catch (e) {
+      // stopped or destroyed while loading: that is what was asked for, not a failure
+      if (abort.signal.aborted) return
+      throw e
     } finally {
-      this.loading--
+      this.loads.delete(abort)
     }
-    if (this.destroyed) return void packets.return(undefined)
+    if (this.destroyed || abort.signal.aborted) {
+      abort.abort()
+      return void packets.return(undefined)
+    }
     this.stopTrack()
     const track: Track = { stopped: false, abort }
     this.track = track
@@ -155,7 +164,7 @@ export class VoiceConnection {
   }
 
   async enqueue(source: string): Promise<void> {
-    if (this.track || this.loading) this.queue.push(source)
+    if (this.track || this.loads.size) this.queue.push(source)
     else
       await this.play(source).catch((e) => {
         this.next()
@@ -412,6 +421,7 @@ export class VoiceConnection {
   }
 
   private stopTrack(): void {
+    for (const load of this.loads) load.abort()
     if (!this.track) return
     this.track.stopped = true
     this.track.abort.abort()

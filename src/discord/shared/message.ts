@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer"
 import { readFile } from "node:fs/promises"
 import { extname } from "node:path"
 import type { APIMessage } from "discord-api-types/v10"
-import { type Ctx, DefeatError, type MaybePromise, type Value } from "@/core"
+import { type Ctx, DefeatError, guardedFetch, type MaybePromise, readBody, type Value } from "@/core"
 import { contextChannel, discord } from "@/discord/data"
 
 export type Message = APIMessage & { guild_id?: string }
@@ -65,9 +65,9 @@ const MIME: Record<string, string> = {
 
 export const loadFile = async (ctx: Ctx, src: string): Promise<{ data: Uint8Array; type: string }> => {
   if (/^https?:\/\//.test(src)) {
-    const res = await fetch(src)
+    const res = await guardedFetch(src, {}, ctx.env.net, ctx.limits.signal)
     if (!res.ok) throw new DefeatError(`Could not download ${src} (${res.status})`)
-    return { data: new Uint8Array(await res.arrayBuffer()), type: res.headers.get("content-type") ?? "image/png" }
+    return { data: await readBody(res, ctx.env.net.maxBytes), type: res.headers.get("content-type") ?? "image/png" }
   }
   if (!discord(ctx).client.options.allowUnsafe)
     throw new DefeatError(`Reading local files needs allowUnsafe, use an http(s) URL instead of ${src}`)

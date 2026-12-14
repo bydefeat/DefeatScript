@@ -93,7 +93,7 @@ describe("review: stdlib", () => {
     process.on("unhandledRejection", onRejection)
     const scope = new Scope()
     const code = `$let[id;$ws[ws://localhost:${server.port}]]$wsOn[$get[id];message;$let[last;$get[m]]$if[$get[m] == 3;$jsonParse[bad]];m]`
-    await run(compile(code, registry), { scope, maxSteps: 20 })
+    await run(compile(code, registry), { scope, maxSteps: 20, net: { allowPrivate: true } })
     await waitFor(() => scope.get("last") === 10)
     await new Promise((r) => setTimeout(r, 20))
     process.off("unhandledRejection", onRejection)

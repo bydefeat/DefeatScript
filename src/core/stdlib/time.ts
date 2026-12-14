@@ -141,13 +141,14 @@ const schedule = (kind: "timeout" | "interval") =>
     args: [arg.lazy(), arg.string().optional(), arg.string().optional()],
     run: (ctx, code: Lazy, time, name) => {
       const ms = time ? delay(time) : 0
-      const timers = ctx.timers
+      const timers = ctx.resources
       const tick = async () => {
         const forget = () => {
           timers.all.delete(id)
           if (name && timers.named[kind].get(name) === id) timers.named[kind].delete(name)
         }
-        if (ctx.limits.signal?.aborted) {
+        // the owner went away; the run that started the timer running out of time does not end it
+        if (ctx.cancelled) {
           clearTimeout(id)
           return forget()
         }
@@ -167,7 +168,7 @@ const schedule = (kind: "timeout" | "interval") =>
     },
   })
 
-const clear = (ctx: Ctx, kind: "timeout" | "interval", name?: string) => ctx.timers.clear(kind, name)
+const clear = (ctx: Ctx, kind: "timeout" | "interval", name?: string) => ctx.resources.clear(kind, name)
 
 export default defineModule({
   name: "time",

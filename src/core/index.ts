@@ -14,12 +14,15 @@ export {
   Registry,
   type Tier,
 } from "@/core/define"
+export { checkUrl, defaultNet, guardedFetch, isPrivateAddress, type NetPolicy, readBody } from "@/core/net"
 export {
   type Compiled,
   Ctx,
+  type CtxEnv,
   type Limits,
   type MaybePromise,
   type Program,
+  Resources,
   type Result,
   type RunOptions,
   run,

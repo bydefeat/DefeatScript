@@ -1,3 +1,4 @@
+import { defaultNet, type NetPolicy } from "@/core/net"
 import { Scope } from "@/core/runtime/scope"
 import { stringify, type Value } from "@/core/runtime/value"
 import { DefeatError, type Span } from "@/core/syntax/ast"
@@ -28,6 +29,27 @@ export interface LocalFunction {
   scope: Scope
 }
 
+/** What a context shares with the contexts forked from it. */
+export interface CtxEnv {
+  /** Timers and sockets scripts start, so their owner can stop them all. */
+  resources: Resources
+  /** Receives errors from detached code ($async, timers, socket events) that has no caller to throw to. */
+  onError?: (error: unknown) => void
+  /** What scripts may reach over the network. */
+  net: NetPolicy
+  /** Ends this run and everything it started, when the owner (a client) goes away. */
+  cancel?: AbortSignal
+  /** Milliseconds one run may take; detached code gets the same budget again for every run of it. */
+  timeout?: number
+}
+
+/** `cancel`, ended early after `timeout` milliseconds when there is one. */
+const deadline = (cancel?: AbortSignal, timeout?: number): AbortSignal | undefined => {
+  if (!timeout) return cancel
+  const t = AbortSignal.timeout(timeout)
+  return cancel ? AbortSignal.any([cancel, t]) : t
+}
+
 export class Ctx {
   steps = 0
   depth = 0
@@ -36,34 +58,45 @@ export class Ctx {
   scope: Scope
   readonly limits: Limits
   readonly data: Record<string, unknown>
+  readonly env: CtxEnv
 
-  readonly timers: Timers
-  readonly onError?: (error: unknown) => void
-
-  constructor(
-    scope: Scope,
-    limits: Limits,
-    data: Record<string, unknown> = {},
-    timers: Timers = globalTimers,
-    onError?: (error: unknown) => void,
-  ) {
+  constructor(scope: Scope, limits: Limits, data: Record<string, unknown> = {}, env: Partial<CtxEnv> = {}) {
     this.scope = scope
     this.limits = limits
     this.data = data
-    this.timers = timers
-    this.onError = onError
+    this.env = { ...env, resources: env.resources ?? globalResources, net: env.net ?? defaultNet }
+  }
+
+  get resources(): Resources {
+    return this.env.resources
+  }
+
+  /** @deprecated use resources */
+  get timers(): Resources {
+    return this.env.resources
+  }
+
+  get onError(): ((error: unknown) => void) | undefined {
+    return this.env.onError
   }
 
   /**
    * A context for code that runs detached from this one ($async, $setTimeout, $setInterval, $wsOn):
-   * its own step counter, depth and control flow state, bound to the scope that is current right now.
-   * Without it the detached code would read and write whichever scope the caller happened to be in
-   * (a $loop body, a local function) by the time it ran.
+   * its own step counter, depth, control flow state and time budget, bound to the scope that is
+   * current right now. Without it the detached code would read and write whichever scope the caller
+   * happened to be in (a $loop body, a local function) by the time it ran, and an interval would die
+   * with the deadline of the run that started it.
    */
   fork(): Ctx {
-    const c = new Ctx(this.scope, this.limits, this.data, this.timers, this.onError)
+    const limits = { ...this.limits, signal: deadline(this.env.cancel, this.env.timeout) }
+    const c = new Ctx(this.scope, limits, this.data, this.env)
     for (const [k, v] of this.functions) c.functions.set(k, v)
     return c
+  }
+
+  /** Whether the owner went away, as opposed to this run running out of time. */
+  get cancelled(): boolean {
+    return this.env.cancel?.aborted ?? false
   }
 
   step(span?: Span): void {
@@ -74,10 +107,13 @@ export class Ctx {
   }
 }
 
-/** Named and unnamed timers started by scripts, owned by whoever runs them so they can all be cleared. */
-export class Timers {
+type Timer = ReturnType<typeof setTimeout>
+
+/** Named and unnamed timers and the sockets started by scripts, owned by whoever runs them so they can all be stopped. */
+export class Resources {
   readonly named = { timeout: new Map<string, Timer>(), interval: new Map<string, Timer>() }
   readonly all = new Set<Timer>()
+  readonly sockets = new Map<string, WebSocket>()
 
   clear(kind: "timeout" | "interval", name?: string, id?: Timer): boolean {
     const timer = name ? this.named[kind].get(name) : id
@@ -88,16 +124,30 @@ export class Timers {
     return true
   }
 
+  /** A socket id nobody can guess, so one script cannot reach another's socket by counting. */
+  addSocket(ws: WebSocket): string {
+    const id = `ws_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`
+    this.sockets.set(id, ws)
+    ws.addEventListener("close", () => this.sockets.delete(id))
+    return id
+  }
+
   clearAll(): void {
     for (const t of this.all) clearTimeout(t)
     this.all.clear()
     this.named.timeout.clear()
     this.named.interval.clear()
+    for (const ws of this.sockets.values()) ws.close()
+    this.sockets.clear()
   }
 }
 
-type Timer = ReturnType<typeof setTimeout>
-const globalTimers = new Timers()
+/** @deprecated renamed to Resources */
+export const Timers = Resources
+/** @deprecated renamed to Resources */
+export type Timers = Resources
+
+const globalResources = new Resources()
 
 export function then<T, U>(v: MaybePromise<T>, f: (v: T) => MaybePromise<U>): MaybePromise<U> {
   return v instanceof Promise ? v.then(f) : f(v)
@@ -119,19 +169,34 @@ export interface Program {
 export interface RunOptions extends Partial<Limits> {
   scope?: Scope
   data?: Record<string, unknown>
-  /** Where $setTimeout/$setInterval register, defaults to one process wide registry. */
-  timers?: Timers
-  /** Receives errors from detached code ($async, timers) that has no caller to throw to. */
+  /** Where timers and sockets register, defaults to one process wide registry. */
+  resources?: Resources
+  /** @deprecated use resources */
+  timers?: Resources
+  /** Receives errors from detached code ($async, timers, socket events) that has no caller to throw to. */
   onError?: (error: unknown) => void
+  /** What scripts may reach over the network, by default only public hosts. */
+  net?: Partial<NetPolicy>
+  /** Milliseconds the run may take. `signal` still ends it, and everything it started, at any time. */
+  timeout?: number
 }
 
 export function run(program: Program, options: RunOptions = {}): MaybePromise<string | null> {
   const ctx = new Ctx(
     options.scope ?? new Scope(),
-    { maxSteps: options.maxSteps ?? 100_000, maxDepth: options.maxDepth ?? 100, signal: options.signal },
+    {
+      maxSteps: options.maxSteps ?? 100_000,
+      maxDepth: options.maxDepth ?? 100,
+      signal: deadline(options.signal, options.timeout),
+    },
     options.data,
-    options.timers,
-    options.onError,
+    {
+      resources: options.resources ?? options.timers,
+      onError: options.onError,
+      net: { ...defaultNet, ...options.net },
+      cancel: options.signal,
+      timeout: options.timeout,
+    },
   )
   return then(program.code(ctx), (r) => {
     if (!(r instanceof Signal)) return stringify(r)

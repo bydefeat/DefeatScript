@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { createReadStream } from "node:fs"
-import { DefeatError } from "@/core"
+import { resolve } from "node:path"
+import { DefeatError, defaultNet, guardedFetch, type NetPolicy } from "@/core"
 
 const ascii = (bytes: Uint8Array, from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to))
 
@@ -35,7 +36,8 @@ export async function* transcode(
     process.env.FFMPEG_PATH || "ffmpeg",
     [
       ...["-hide_banner", "-loglevel", "error", "-nostdin"],
-      ...["-protocol_whitelist", file ? "file" : "pipe", "-i", file ? input : "pipe:0"],
+      // "file:" + an absolute path, so a path starting with "-" is never read as an ffmpeg option
+      ...["-protocol_whitelist", file ? "file" : "pipe", "-i", file ? `file:${resolve(input)}` : "pipe:0"],
       ...["-vn", "-c:a", "libopus", "-b:a", "128k", "-ar", "48000", "-ac", "2", "-f", "ogg", "pipe:1"],
     ],
     { stdio: [file ? "ignore" : "pipe", "pipe", "pipe"] },
@@ -89,12 +91,17 @@ export async function* transcode(
   }
 }
 
-export const openAudio = async (source: string, signal: AbortSignal): Promise<AsyncIterable<Uint8Array>> => {
+export const openAudio = async (
+  source: string,
+  signal: AbortSignal,
+  net: NetPolicy = defaultNet,
+): Promise<AsyncIterable<Uint8Array>> => {
   const local = !/^https?:\/\//.test(source)
   let body: AsyncIterable<Uint8Array>
-  if (local) body = createReadStream(source)
+  if (local) body = createReadStream(resolve(source))
   else {
-    const res = await fetch(source, { signal })
+    // a stream has no size to cap, but its host must be public; no timeout either, a track plays for long
+    const res = await guardedFetch(source, {}, { ...net, timeout: 2 ** 31 - 1 }, signal)
     if (!res.ok || !res.body) throw new DefeatError(`could not fetch audio (HTTP ${res.status})`)
     body = res.body
   }

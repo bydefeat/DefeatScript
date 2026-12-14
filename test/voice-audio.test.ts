@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
+import { defaultNet } from "@/core"
 import { openAudio, transcode } from "@/discord/voice/audio"
 import { oggPackets } from "@/discord/voice/ogg"
 
@@ -32,7 +33,10 @@ test.skipIf(!hasFfmpeg)("non Ogg Opus audio is transcoded through ffmpeg", async
   try {
     let packets = 0
     for await (const _ of oggPackets(
-      await openAudio(`http://localhost:${server.port}/a.wav`, new AbortController().signal),
+      await openAudio(`http://localhost:${server.port}/a.wav`, new AbortController().signal, {
+        ...defaultNet,
+        allowPrivate: true,
+      }),
     ))
       packets++
     expect(packets).toBeGreaterThan(40)

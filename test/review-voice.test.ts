@@ -224,7 +224,8 @@ const fakeVoice = async (
 }
 
 const connect = async (endpoint: string) => {
-  const { discord, client, errors } = await start([])
+  // the audio test servers run on localhost
+  const { discord, client, errors } = await start([], { allowPrivateNetwork: true })
   const joined = joinVoice(client, "400", "500")
   await waitFor(() => discord.received.some((p) => p.op === 4))
   discord.dispatch("VOICE_STATE_UPDATE", { guild_id: "400", channel_id: "500", user_id: "1", session_id: "vs" })
@@ -350,9 +351,11 @@ describe("review: voice connection", () => {
   test("stop and destroy cancel a stalled HTTP audio stream", async () => {
     const voice = await fakeVoice()
     let aborted = 0
+    let requests = 0
     const http = Bun.serve({
       port: 0,
       fetch(req) {
+        requests++
         req.signal.addEventListener("abort", () => aborted++)
         return new Response(
           new ReadableStream({
@@ -373,7 +376,10 @@ describe("review: voice connection", () => {
       const loading = c.play(`http://localhost:${http.port}/b.ogg`)
       c.destroy()
       await loading
-      await waitFor(() => aborted === 2)
+      // destroyed before the request went out (the URL is still being checked) or while it streams:
+      // either way no request is left open
+      await sleep(50)
+      await waitFor(() => aborted === requests)
     } finally {
       http.stop(true)
       voice.stop()

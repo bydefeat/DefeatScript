@@ -1,9 +1,7 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
+import { checkUrl } from "@/core/net"
 import type { Value } from "@/core/runtime/value"
 import { parseJSON } from "@/core/stdlib/json"
-
-const sockets = new Map<number, WebSocket>()
-let nextId = 0
 
 const parse = (data: unknown): Value =>
   parseJSON(typeof data === "string" ? data : new TextDecoder().decode(data as ArrayBuffer))
@@ -22,25 +20,24 @@ export default defineModule({
     defineFunction({
       name: "$ws",
       args: [arg.string()],
-      run: (_ctx, host) => {
-        const ws = new WebSocket(host)
+      run: async (ctx, host) => {
+        const url = await checkUrl(host, ctx.env.net, ["ws:", "wss:"])
+        if (ctx.cancelled) return undefined
+        const ws = new WebSocket(url)
         ws.binaryType = "arraybuffer"
-        const id = ++nextId
-        sockets.set(id, ws)
-        ws.addEventListener("close", () => sockets.delete(id))
-        return id
+        return ctx.resources.addSocket(ws)
       },
     }),
     defineFunction({
       name: "$wsClose",
-      args: [arg.number(), arg.number().optional()],
-      run: (_ctx, id, code) => sockets.get(id)?.close(code),
+      args: [arg.string(), arg.number().optional()],
+      run: (ctx, id, code) => ctx.resources.sockets.get(id)?.close(code),
     }),
     defineFunction({
       name: "$wsOn",
-      args: [arg.number(), arg.string(), arg.lazy(), arg.string().rest()],
+      args: [arg.string(), arg.string(), arg.lazy(), arg.string().rest()],
       run: (ctx, id, listener, callback, names) => {
-        sockets.get(id)?.addEventListener(listener, async (event) => {
+        ctx.resources.sockets.get(id)?.addEventListener(listener, async (event) => {
           // each event runs on its own context, so overlapping events don't share one scope or step budget
           const forked = ctx.fork()
           params(event).forEach((value, i) => {
@@ -55,9 +52,9 @@ export default defineModule({
     }),
     defineFunction({
       name: "$wsSend",
-      args: [arg.number(), arg.any(), arg.lazy().optional(), arg.string().optional()],
+      args: [arg.string(), arg.any(), arg.lazy().optional(), arg.string().optional()],
       run: async (ctx, id, value, callback, variable) => {
-        const ws = sockets.get(id)
+        const ws = ctx.resources.sockets.get(id)
         if (!ws) return
         let error: Value = null
         try {
@@ -71,9 +68,9 @@ export default defineModule({
     }),
     defineFunction({
       name: "$wsState",
-      args: [arg.number()],
-      run: (_ctx, id) => {
-        const ws = sockets.get(id)
+      args: [arg.string()],
+      run: (ctx, id) => {
+        const ws = ctx.resources.sockets.get(id)
         return ws ? ["Connecting", "Open", "Closing", "Closed"][ws.readyState] : undefined
       },
     }),

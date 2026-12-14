@@ -9,14 +9,16 @@ import type {
 import {
   type Ctx,
   compile,
+  defaultNet,
   type FunctionDef,
   type Module,
+  type NetPolicy,
   type Program,
   Registry,
+  Resources,
   type RunOptions,
   run,
   stdlib,
-  Timers,
   then,
 } from "@/core"
 import { Cache } from "@/discord/cache"
@@ -52,6 +54,11 @@ export interface ClientOptions {
   commands?: Command[] | string
   functions?: (FunctionDef | Module)[]
   allowUnsafe?: boolean
+  /**
+   * Let scripts reach loopback, private and link-local addresses ($httpRequest, $ws, image and audio
+   * URLs). Off by default: a script could otherwise read cloud metadata or the host's own services.
+   */
+  allowPrivateNetwork?: boolean
   allowBots?: boolean
   intents?: number
   api?: string
@@ -59,6 +66,7 @@ export interface ClientOptions {
   store?: Store
   prefixCaseInsensitive?: boolean
   shards?: number | "auto"
+  /** Milliseconds one script run may take. Timers and $async code get the same budget for every run of theirs. */
   timeout?: number
   respondOnEdit?: number
   restrictions?: { userIDs?: string[]; guildIDs?: string[] }
@@ -76,8 +84,10 @@ export class DefeatClient {
   readonly commands: CompiledCommand[] = []
   readonly listeners = new Set<DispatchListener>()
   private readonly timers = new Set<ReturnType<typeof setTimeout>>()
-  /** $setTimeout/$setInterval timers of this client's scripts, cleared by destroy() */
-  readonly scriptTimers = new Timers()
+  /** Timers and sockets of this client's scripts, cleared by destroy() */
+  readonly scriptTimers = new Resources()
+  /** Aborted by destroy(): ends every running script, $wait and timer of this client. */
+  private lifetime = new AbortController()
   private readonly customEvents: Set<string>
   private readonly prefixes: (string | Program)[]
   user?: APIUser
@@ -202,15 +212,24 @@ export class DefeatClient {
     for (const t of this.timers) clearTimeout(t)
     this.timers.clear()
     this.scriptTimers.clearAll()
+    this.lifetime.abort()
+    this.lifetime = new AbortController()
   }
 
-  /** Options every script run of this client shares: its timer registry, error reporting and time limit. */
+  /** What this client's scripts may reach over the network. */
+  get netPolicy(): NetPolicy {
+    return { ...defaultNet, allowPrivate: !!this.options.allowPrivateNetwork }
+  }
+
+  /** Options every script run of this client shares: its resources, error reporting, network policy and time limit. */
   runOptions(data: Record<string, unknown>): RunOptions {
     return {
       data,
-      timers: this.scriptTimers,
+      resources: this.scriptTimers,
       onError: (e) => this.report(e),
-      signal: this.options.timeout ? AbortSignal.timeout(this.options.timeout) : undefined,
+      net: this.netPolicy,
+      signal: this.lifetime.signal,
+      timeout: this.options.timeout,
     }
   }
 

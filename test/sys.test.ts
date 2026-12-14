@@ -7,7 +7,9 @@ import { enums } from "@/discord/enums"
 import { reply, start, waitFor } from "@/test/harness"
 
 const registry = new Registry(...stdlib)
-const exec = (code: string) => run(compile(code, registry, { allowUnsafe: true }))
+// the test servers run on localhost, which scripts may only reach when private addresses are allowed
+const local = { allowPrivate: true }
+const exec = (code: string) => run(compile(code, registry, { allowUnsafe: true }), { net: local })
 
 test("system functions return typed values", async () => {
   expect(Number(await exec("$cpuCores"))).toBeGreaterThan(0)
@@ -57,7 +59,7 @@ test("websocket send and receive", async () => {
   })
   const scope = new Scope()
   const code = `$let[id;$ws[ws://localhost:${server.port}]]$wsOn[$get[id];message;$let[got;$get[data]];data]$wsOn[$get[id];open;$wsSend[$get[id];{"a":1}];_]`
-  await run(compile(code, registry), { scope })
+  await run(compile(code, registry), { scope, net: local })
   await waitFor(() => scope.get("got") !== undefined)
   expect(scope.get("got")).toEqual({ a: 1 })
   expect(await run(compile(`$wsState[${scope.get("id")}]$wsClose[${scope.get("id")}]`, registry))).toBe("Open")

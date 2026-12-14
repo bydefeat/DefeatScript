@@ -1,4 +1,5 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
+import { guardedFetch, readBody } from "@/core/net"
 import type { Ctx } from "@/core/runtime/run"
 import type { Value } from "@/core/runtime/value"
 import { encode } from "@/core/stdlib/crypto"
@@ -19,13 +20,14 @@ const http = (ctx: Ctx) => {
   return state
 }
 
-const decode = async (res: Response, forced?: string): Promise<Value> => {
-  if (forced === "Json") return res.json()
-  if (forced === "Text") return res.text()
+const decode = async (ctx: Ctx, res: Response, forced?: string): Promise<Value> => {
+  const bytes = await readBody(res, ctx.env.net.maxBytes)
+  const text = () => new TextDecoder().decode(bytes)
   const type = res.headers.get("content-type")?.split(";")[0] ?? ""
-  if (type === "application/json") return res.json()
-  if (type.includes("image")) return encode(new Uint8Array(await res.arrayBuffer()), "base64")
-  return res.text()
+  if (forced === "Json" || (!forced && type === "application/json")) return JSON.parse(text()) as Value
+  if (forced === "Text") return text()
+  if (type.includes("image")) return encode(bytes, "base64")
+  return text()
 }
 
 export default defineModule({
@@ -50,12 +52,11 @@ export default defineModule({
       run: async (ctx, key, source) => {
         if (!/^https?:\/\//.test(source)) throw new DefeatError("$httpAppendFile needs an http(s) URL")
         const form = http(ctx).form
-        if (form)
-          form.append(
-            key,
-            await (await fetch(source, { signal: ctx.limits.signal })).blob(),
-            new URL(source).pathname.split("/").pop() || "file",
-          )
+        if (!form) return
+        const res = await guardedFetch(source, {}, ctx.env.net, ctx.limits.signal)
+        const type = res.headers.get("content-type") ?? "application/octet-stream"
+        const blob = new Blob([await readBody(res, ctx.env.net.maxBytes)], { type })
+        form.append(key, blob, new URL(source).pathname.split("/").pop() || "file")
       },
     }),
     defineFunction({
@@ -85,12 +86,19 @@ export default defineModule({
         const { headers, body, form, contentType } = http(ctx)
         states.delete(ctx)
         const started = performance.now()
-        const res = await fetch(url, { method, headers, body: body ?? form, signal: ctx.limits.signal }).catch(
-          () => undefined,
-        )
+        // a URL the policy refuses is an error the script should see (DefeatError), a host that is down is not
+        const res = await guardedFetch(
+          url,
+          { method, headers, body: body ?? form },
+          ctx.env.net,
+          ctx.limits.signal,
+        ).catch((e) => {
+          if (e instanceof DefeatError) throw e
+          return undefined
+        })
         if (!res) return undefined
         http(ctx).response = { headers: res.headers, ping: performance.now() - started }
-        ctx.scope.set(variable ?? "result", await decode(res, contentType))
+        ctx.scope.set(variable ?? "result", await decode(ctx, res, contentType))
         return res.status
       },
     }),
