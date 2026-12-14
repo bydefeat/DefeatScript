@@ -20,7 +20,14 @@ export const LIMITS = {
   customId: 100,
   label: 80,
   options: 25,
+  optionText: 100,
   placeholder: 150,
+  /** components v2: the text of all text displays together */
+  v2Text: 4000,
+  modalTitle: 45,
+  modalLabel: 45,
+  choices: 25,
+  choiceText: 100,
   /** components v2: every component counts, nested ones included */
   v2Components: 40,
 } as const
@@ -69,16 +76,30 @@ type Component = {
   custom_id?: string
   label?: string
   placeholder?: string
-  options?: unknown[]
+  content?: string
+  options?: { label?: string; value?: string; description?: string }[]
   components?: Component[]
   accessory?: Component
 }
+
+const SELECTS = [3, 5, 6, 7, 8]
 
 function checkComponent(c: Component, at: string): void {
   atMost(`${at} custom ID`, c.custom_id, LIMITS.customId)
   if (c.type === 2) atMost(`${at} label`, c.label, LIMITS.label)
   atMost(`${at} placeholder`, c.placeholder, LIMITS.placeholder)
   if (c.options && c.options.length > LIMITS.options) over(`${at} option list`, c.options.length, LIMITS.options)
+  c.options?.forEach((o, i) => {
+    atMost(`${at} option ${i + 1} label`, o?.label, LIMITS.optionText)
+    atMost(`${at} option ${i + 1} value`, o?.value, LIMITS.optionText)
+    atMost(`${at} option ${i + 1} description`, o?.description, LIMITS.optionText)
+  })
+  if (c.type === 1) {
+    const kids = c.components ?? []
+    if (kids.length === 0) throw new DefeatError(`${at} is an empty action row, add a button or select menu to it`)
+    if (kids.length > 1 && kids.some((k) => SELECTS.includes(k.type ?? 0)))
+      throw new DefeatError(`${at} mixes a select menu with other components, a select menu needs a row of its own`)
+  }
 }
 
 const count = (list: Component[]): number =>
@@ -89,10 +110,12 @@ function checkComponents(components: Component[], v2: boolean): void {
     const n = count(components)
     if (n > LIMITS.v2Components) over("the component count", n, LIMITS.v2Components)
   } else if (components.length > LIMITS.rows) over("the action row list", components.length, LIMITS.rows)
+  let text = 0
   const walk = (list: Component[], path: string) =>
     list.forEach((c, i) => {
       const at = `${path}${i + 1}`
-      checkComponent(c, `component ${at}`)
+      if (c.type === 10) text += len(c.content)
+      checkComponent(c, c.type === 1 ? `action row ${at}` : `component ${at}`)
       if (!v2 && c.type === 1) {
         const kids = c.components ?? []
         if (kids.length > LIMITS.rowButtons) over(`action row ${at}`, kids.length, LIMITS.rowButtons)
@@ -101,16 +124,34 @@ function checkComponents(components: Component[], v2: boolean): void {
       if (c.accessory) checkComponent(c.accessory, `component ${at} accessory`)
     })
   walk(components, "")
+  if (v2 && text > LIMITS.v2Text) over("the text of all text displays together", text, LIMITS.v2Text)
 }
 
-/** Throws a DefeatError naming the first limit a message body breaks. */
-export function checkMessage(body: {
-  content?: string
-  embeds?: unknown[]
-  components?: unknown[]
-  flags?: number
-}): void {
-  atMost("the message content", body.content, LIMITS.content)
-  checkEmbeds((body.embeds ?? []) as Embed[])
-  checkComponents((body.components ?? []) as Component[], ((body.flags ?? 0) & 32768) !== 0)
+/**
+ * Throws a DefeatError naming the first limit a message body breaks, and the function that sends it
+ * when given.
+ */
+export function checkMessage(
+  body: {
+    content?: string
+    embeds?: unknown[]
+    components?: unknown[]
+    flags?: number
+  },
+  fn?: string,
+): void {
+  try {
+    atMost("the message content", body.content, LIMITS.content)
+    checkEmbeds((body.embeds ?? []) as Embed[])
+    checkComponents((body.components ?? []) as Component[], ((body.flags ?? 0) & 32768) !== 0)
+  } catch (e) {
+    if (fn && e instanceof DefeatError) throw new DefeatError(`${fn}: ${e.reason}`)
+    throw e
+  }
+}
+
+/** Throws a DefeatError naming the function when a text is over its limit (modal titles, labels, choices). */
+export function checkLength(fn: string, what: string, value: string | undefined, max: number): void {
+  const n = len(value)
+  if (n > max) throw new DefeatError(`${fn}: ${what} is ${n} long, the limit is ${max}`)
 }

@@ -112,10 +112,10 @@ $try[$jsonParse[nope];failed: $get[err];err]     → failed: Invalid JSON
 - **Failures you can inspect.** Functions that answer `false` or nothing when Discord refuses (`$ban`, `$kick`, `$memberAddRoles`, ...) record why. `$lastError` returns that reason in the same run, and `$lastError[status]` returns its HTTP status:
 
 ```
-$if[$ban[$guildID;$mentioned[1];spam] == false;Could not ban: $lastError;Banned]
+$if[$ban[$guildID;$mentioned[0];spam] == false;Could not ban: $lastError;Banned]
 ```
 
-- **Limits are checked before sending.** A message whose content, embeds, fields, buttons or select menus break one of Discord's limits fails with an error that names the part and the limit. You get that instead of a bare HTTP 400.
+- **Limits are checked before sending.** A message whose content, embeds, fields, buttons, select menus (options, one menu per row) or Components V2 text break one of Discord's limits fails with an error that names the part and the limit, and so do components added to an existing message (`$addButtonTo`, `$addActionRowTo`, ...), modal titles and labels, and autocomplete choices. You get that instead of a bare HTTP 400.
 
 `$useChannel[id]` changes where the reply and `$send`/`$sendMessage` go. `$channelID` and every function that reads the event's channel still use the channel the event happened in.
 
@@ -154,7 +154,7 @@ $createMessageCollector[channelID;filter?;code;time;max?;end?]
 ```
 
 - `filter` is a condition checked on each event, in that event's context (`$customID`, `$authorID`, `$message`, ...). Leave it empty to take every event.
-- `code` runs once per collected event, as if a command ran for it: what it outputs is sent to the channel (messages) or answers the click (components). A click the code does not answer is acknowledged for you, so it never shows "This interaction failed".
+- `code` runs once per collected event, as if a command ran for it: what it outputs is sent to the channel (messages) or answers the click (components). A click the code does not answer, or whose code fails, is acknowledged for you, so it never shows "This interaction failed". Clicks are handled at once, each within Discord's 3 seconds; messages one after another, in order.
 - It stops after `time`, or once `max` events were collected. `end` then runs once; `$collectedCount` and `$collectorEndReason` (`time`, `limit` or `stopped`) tell it why.
 - It returns its ID: `$stopCollector[id]` ends it at once.
 - Its code sees the variables where it was made, like `$setTimeout`. Each event gets its own step budget.
@@ -177,7 +177,7 @@ $paginate[5m;
 
 - Only the user who ran the command can turn the pages. Anyone else gets a private note.
 - In an interaction it is the reply. Elsewhere it is a message in the current channel (or the one `$useChannel` picked).
-- When the time is up its buttons go grey.
+- When the time is up its buttons go grey, after the click being handled is answered. An ephemeral paginator is greyed through the command's own reply.
 
 ## Custom functions
 
@@ -250,8 +250,8 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 | `allowUnsafe` | `false` | Allow `unsafe` functions: files, processes, `$exec`, `$eval` of JavaScript. |
 | `allowPrivateNetwork` | `false` | Let scripts reach localhost, LAN and link-local addresses with `$httpRequest`, `$ws`, image and audio URLs. Off by default, because a script could otherwise read cloud metadata or the host's own services. |
 | `sandbox` | `false` | Confine every script to the guild it runs for, see below. |
-| `tenantLimits` | see below | Under `sandbox`: `{ requests, runs, storeKeys, storeBytes }` each guild (and each DM) may use. `Infinity` turns one off. |
-| `timeout` | none | Milliseconds one script run may take. Timers and `$async` code get the same budget for each of their runs. |
+| `tenantLimits` | see below | Under `sandbox`: `{ requests, runs, storeKeys, storeBytes, schedules, invalidRequests }` each guild (and each DM) may use. `Infinity` turns one off. |
+| `timeout` | none (60 000 under `sandbox`) | Milliseconds one script run may take. Timers and `$async` code get the same budget for each of their runs. `0` turns it off. |
 | `restrictions` | none | `{ userIDs?, guildIDs? }`: only these users or guilds can use the bot. |
 | `allowBots` | `false` | Let messages from bots run commands. |
 | `respondOnEdit` | none | Milliseconds after a message is sent during which editing it runs its command again. |
@@ -291,6 +291,7 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
   - Guild arguments that name another guild are refused.
   - Stored variables are kept per guild, and DefeatDB data is too.
   - Admin functions (the bot's profile and status, global commands, `$botDestroy`, ...) and unsafe functions are refused at compile time.
+  - A run takes at most a minute unless `timeout` says otherwise.
   - Each guild (and each DM) has quotas, so one busy or hostile server cannot take the bot's shared capacity from the others. Defaults, changed with `tenantLimits`:
 
     | Limit | Default | Past it |
@@ -299,8 +300,10 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
     | `runs` | 25 script runs at once | the run is refused and reported to `onError` |
     | `storeKeys` | 10 000 stored keys | the write fails |
     | `storeBytes` | 10 MB of stored keys and values | the write fails |
+    | `schedules` | 100 schedules waiting (`$schedule`) | `$schedule` fails |
+    | `invalidRequests` | 1 000 of its requests refused by Discord (401, 403, 429) in 10 minutes | its requests fail until the 10 minutes are over, so one guild cannot bring the whole bot near Discord's IP ban |
 
-    `$sandboxUsage[requests|runs|storeKeys|storeBytes]` and `$sandboxLimit[...]` let a server's scripts see where they stand. Store quotas cover the client's `store`; DefeatDB's own tables are not counted.
+    `$sandboxUsage[requests|runs|storeKeys|storeBytes|schedules|invalidRequests]` and `$sandboxLimit[...]` let a server's scripts see where they stand. Store quotas cover the client's `store`; DefeatDB's own tables are not counted.
 
 ## Command line
 

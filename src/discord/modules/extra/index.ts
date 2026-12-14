@@ -5,6 +5,7 @@ import {
   auditReason,
   contextChannel,
   contextGuild,
+  contextMessageId,
   contextUser,
   currentMessage,
   discord,
@@ -137,11 +138,12 @@ export default defineModule({
       run: async (ctx, emojis) => {
         const { client } = discord(ctx)
         // there is nothing to react to without a message (an interaction, a schedule)
-        const message = currentMessage(ctx, "$react")
+        const message = contextMessageId(ctx)
+        if (!message) throw new DefeatError("$react can only be used where there is a message")
         const channel = contextChannel(ctx, "$react")
         for (const emoji of emojis) {
           const e = encodeURIComponent(emoji.replace(/^<a?:/, "").replace(/>$/, ""))
-          await client.rest.request("PUT", `/channels/${channel}/messages/${message.id}/reactions/${e}/@me`)
+          await client.rest.request("PUT", `/channels/${channel}/messages/${message}/reactions/${e}/@me`)
         }
       },
     }),

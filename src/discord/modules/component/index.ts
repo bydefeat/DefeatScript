@@ -15,6 +15,7 @@ import { Container } from "@/discord/container"
 import { contextGuild, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import { build, type Comp, interactionOf } from "@/discord/interactions"
+import { checkLength, checkMessage, LIMITS } from "@/discord/limits"
 import { parseColor } from "@/discord/views"
 
 const V2 = 1 << 15
@@ -131,22 +132,46 @@ const toRow = (ctx: Ctx, comp: Comp) => {
   } else b.row?.components?.push(comp)
 }
 
-const messageComps = async (ctx: Ctx, channel: string, id: string) => {
-  const message = await discord(ctx).client.rest.request<APIMessage>("GET", `/channels/${channel}/messages/${id}`)
-  return (message.components ?? []) as unknown as Comp[]
-}
+/** Components V2 top-level types: a message with any of them needs the IS_COMPONENTS_V2 flag. */
+const V2_TYPES = [9, 10, 12, 13, 14, 17]
 
-const saveComps = (ctx: Ctx, channel: string, id: string, components: Comp[]) =>
-  discord(ctx)
-    .client.rest.request("PATCH", `/channels/${channel}/messages/${id}`, { components })
+const fetchMessage = (ctx: Ctx, channel: string, id: string) =>
+  discord(ctx).client.rest.request<APIMessage>("GET", `/channels/${channel}/messages/${id}`)
+
+const compsOf = (message: APIMessage) => (message.components ?? []) as unknown as Comp[]
+
+/**
+ * Writes a message's components back. Components V2 are sent with their flag; SuppressEmbeds, the only
+ * other flag an edit may set, is kept. With `fn`, the components are checked against Discord's limits
+ * like a new message's: an edit that adds or changes components names it, one that only removes or
+ * disables them does not.
+ */
+const saveComps = async (
+  ctx: Ctx,
+  fn: string | undefined,
+  channel: string,
+  id: string,
+  message: APIMessage,
+  components: Comp[],
+) => {
+  const flags = message.flags ?? 0
+  const isV2 = (flags & V2) !== 0 || components.some((c) => V2_TYPES.includes(c.type))
+  const body: { components: Comp[]; flags?: number } = { components }
+  if (isV2) body.flags = (flags & 4) | V2
+  if (fn) checkMessage(body, fn)
+  return discord(ctx)
+    .client.rest.request("PATCH", `/channels/${channel}/messages/${id}`, body)
     .then(() => true)
     .catch(failed(false))
-
-const editMessage = async (ctx: Ctx, channel: string, id: string, change: (comps: Comp[]) => MaybePromise<unknown>) => {
-  const comps = await messageComps(ctx, channel, id)
-  await change(comps)
-  return saveComps(ctx, channel, id, comps)
 }
+
+const editMessage =
+  (fn?: string) => async (ctx: Ctx, channel: string, id: string, change: (comps: Comp[]) => MaybePromise<unknown>) => {
+    const message = await fetchMessage(ctx, channel, id)
+    const comps = compsOf(message)
+    await change(comps)
+    return saveComps(ctx, fn, channel, id, message, comps)
+  }
 
 const defaults = (ids: string[], type: string) => ids.filter(Boolean).map((id) => ({ id, type }))
 
@@ -252,7 +277,7 @@ const selectFunctions = (kind: keyof typeof SELECTS, title: string, defaultType?
             arg.number().optional(),
           ],
           run: (ctx, channel, message, id, placeholder, disabled, min, max) =>
-            editMessage(ctx, channel, message, (comps) => {
+            editMessage("$addStringSelectMenuTo")(ctx, channel, message, (comps) => {
               comps.push({ type: 1, components: [menu(type, id, placeholder, min, max, disabled)] })
             }),
         })
@@ -269,7 +294,7 @@ const selectFunctions = (kind: keyof typeof SELECTS, title: string, defaultType?
             arg.string().optional().rest(),
           ],
           run: (ctx, channel, message, id, placeholder, min, max, disabled, ids) =>
-            editMessage(ctx, channel, message, async (comps) => {
+            editMessage(`$add${title}SelectMenuTo`)(ctx, channel, message, async (comps) => {
               const m = menu(type, id, placeholder, min, max, disabled)
               if (ids.length) m.default_values = await resolveDefaults(ctx, ids)
               comps.push({ type: 1, components: [m] })
@@ -308,7 +333,7 @@ const selectFunctions = (kind: keyof typeof SELECTS, title: string, defaultType?
           name: "$editStringSelectMenuOf",
           args: [arg.string(), arg.string(), ...editArgs],
           run: (ctx, channel, message, old, id, ...rest) =>
-            editMessage(ctx, channel, message, (comps) => {
+            editMessage("$editStringSelectMenuOf")(ctx, channel, message, (comps) => {
               const m = findMenu(comps, type, old)
               if (m) applyMenu(m, id, rest)
             }),
@@ -317,7 +342,7 @@ const selectFunctions = (kind: keyof typeof SELECTS, title: string, defaultType?
           name: `$edit${title}SelectMenuOf`,
           args: [arg.string(), arg.string(), ...editArgs, arg.string().optional().rest()],
           run: (ctx, channel, message, old, id, placeholder, disabled, min, max, ids) =>
-            editMessage(ctx, channel, message, async (comps) => {
+            editMessage(`$edit${title}SelectMenuOf`)(ctx, channel, message, async (comps) => {
               const m = findMenu(comps, type, old)
               if (m)
                 applyMenu(m, id, [placeholder, disabled, min, max], ids.length ? await resolveDefaults(ctx, ids) : [])
@@ -367,7 +392,7 @@ const toggles = (word: "disable" | "enable") => {
       name: `$${word}ButtonsOf`,
       args: [...msgArgs, arg.number().optional()],
       run: (ctx, channel, message, index) =>
-        editMessage(ctx, channel, message, (comps) =>
+        editMessage()(ctx, channel, message, (comps) =>
           setDisabled(index === undefined ? comps : [comps[index]], off, true),
         ),
     }),
@@ -380,7 +405,7 @@ const toggles = (word: "disable" | "enable") => {
     defineFunction({
       name: `$${word}ComponentsOf`,
       args: msgArgs,
-      run: (ctx, channel, message) => editMessage(ctx, channel, message, (comps) => setDisabled(comps, off, false)),
+      run: (ctx, channel, message) => editMessage()(ctx, channel, message, (comps) => setDisabled(comps, off, false)),
     }),
   ]
 }
@@ -449,7 +474,8 @@ export default defineModule({
       name: "$addActionRowTo",
       args: [...msgArgs, arg.lazy(), arg.bool().optional()],
       run: async (ctx, channel, message, code, keep) => {
-        const comps = await messageComps(ctx, channel, message)
+        const msg = await fetchMessage(ctx, channel, message)
+        const comps = compsOf(msg)
         const data = discord(ctx)
         const previous = data.container
         const container = new Container()
@@ -461,7 +487,7 @@ export default defineModule({
         } finally {
           data.container = previous
         }
-        return saveComps(ctx, channel, message, container.components as Comp[])
+        return saveComps(ctx, "$addActionRowTo", channel, message, msg, container.components as Comp[])
       },
     }),
     defineFunction({
@@ -478,7 +504,7 @@ export default defineModule({
       name: "$addButtonTo",
       args: [...msgArgs, ...buttonArgs],
       run: (ctx, channel, message, id, label, style, emo, disabled) =>
-        editMessage(ctx, channel, message, (comps) => {
+        editMessage("$addButtonTo")(ctx, channel, message, (comps) => {
           const btn = button(id, label, style, emo, disabled)
           const last = comps.at(-1)
           // a row holds five buttons and no select menu; otherwise the button starts a new row
@@ -538,7 +564,12 @@ export default defineModule({
       name: "$addChoice",
       args: [arg.string(), arg.string()],
       run: (ctx, name, value) => {
-        build(ctx).choices.push({ name, value })
+        const { choices } = build(ctx)
+        if (choices.length >= LIMITS.choices)
+          throw new DefeatError(`$addChoice: an autocomplete answers with at most ${LIMITS.choices} choices`)
+        checkLength("$addChoice", "the choice name", name, LIMITS.choiceText)
+        checkLength("$addChoice", "the choice value", value, LIMITS.choiceText)
+        choices.push({ name, value })
       },
     }),
     defineFunction({
@@ -573,6 +604,7 @@ export default defineModule({
       args: [arg.string(), arg.string().optional(), arg.lazy()],
       run: (ctx, name, description, code) => {
         if (!interactionOf(ctx)) return
+        checkLength("$addLabel", "the label", name, LIMITS.modalLabel)
         const b = build(ctx)
         const label: Comp = { type: 18, label: name }
         if (description) label.description = description
@@ -665,6 +697,7 @@ export default defineModule({
       ],
       run: (ctx, id, name, style, required, placeholder, value, min, max) => {
         const b = build(ctx)
+        if (!b.label) checkLength("$addTextInput", "the label", name, LIMITS.modalLabel)
         const field: Comp = { type: 4, custom_id: id, style: style === "Short" ? 1 : 2, required: required ?? false }
         if (placeholder) field.placeholder = placeholder
         if (value) field.value = value
@@ -693,7 +726,7 @@ export default defineModule({
       name: "$deleteActionRowFrom",
       args: [...msgArgs, arg.number()],
       run: (ctx, channel, message, index) =>
-        editMessage(ctx, channel, message, (comps) => {
+        editMessage()(ctx, channel, message, (comps) => {
           comps.splice(index, 1)
         }),
     }),
@@ -710,7 +743,7 @@ export default defineModule({
     defineFunction({
       name: "$deleteComponentFrom",
       args: [...msgArgs, arg.string()],
-      run: (ctx, channel, message, id) => editMessage(ctx, channel, message, (comps) => removeById(comps, id)),
+      run: (ctx, channel, message, id) => editMessage()(ctx, channel, message, (comps) => removeById(comps, id)),
     }),
     ...toggles("disable"),
     ...toggles("enable"),
@@ -726,7 +759,7 @@ export default defineModule({
       name: "$editButtonOf",
       args: [...msgArgs, ...editButtonArgs],
       run: (ctx, channel, message, old, ...rest) =>
-        editMessage(ctx, channel, message, (comps) => {
+        editMessage("$editButtonOf")(ctx, channel, message, (comps) => {
           const btn = findButton(comps, old)
           if (btn) editButton(btn, ...rest)
         }),
@@ -745,7 +778,7 @@ export default defineModule({
         for (const m of walk(discord(ctx).container.components as Comp[])) {
           const o = m.type === 3 ? m.options?.find((x) => x.label === old) : undefined
           if (!o) continue
-          o.label = label
+          if (label) o.label = label
           if (value) o.value = value
           if (emo) o.emoji = emoji(emo)
           if (description) o.description = description

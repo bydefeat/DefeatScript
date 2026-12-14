@@ -13,11 +13,11 @@ import {
 } from "@/core"
 import { parseDuration } from "@/core/stdlib/time"
 import type { DefeatClient } from "@/discord/client"
-import { contextChannel, discord } from "@/discord/data"
+import { forEdit } from "@/discord/container"
+import { auditReason, contextChannel, contextMessageId, discord } from "@/discord/data"
 import { resetContainer } from "@/discord/shared/channel"
 import {
   count,
-  eventField,
   findMessage,
   flagNames,
   list,
@@ -56,14 +56,17 @@ const read = (name: string, get: (m: Message, ctx: Ctx) => Value | undefined) =>
     run: (ctx, c, m) => then(findMessage(ctx, name, c, m), (msg) => get(msg, ctx)),
   })
 
-const act = (name: string, send: (client: DefeatClient, channel: string, id: string) => Promise<unknown>) =>
+const act = (
+  name: string,
+  send: (client: DefeatClient, channel: string, id: string, reason?: Record<string, string>) => Promise<unknown>,
+) =>
   defineFunction({
     name,
     brackets: false,
     args: ids,
     run: (ctx, c, m) => {
       const [channel, id] = messageTarget(ctx, name, c, m)
-      return ok(send(discord(ctx).client, channel, id))
+      return ok(send(discord(ctx).client, channel, id, auditReason(undefined, ctx)))
     },
   })
 
@@ -102,6 +105,8 @@ const fetchFiles = (ctx: Ctx, msg: Pick<APIMessage, "attachments">) =>
 
 const loadSnapshot = async (ctx: Ctx, msg: Partial<APIMessage>) => {
   const { container } = discord(ctx)
+  // Components V2 are only read as such with their flag
+  if ((msg.flags ?? 0) & 32768) container.flags |= 32768
   container.embeds.push(...(msg.embeds ?? []))
   container.components.push(...(msg.components ?? []))
   container.files.push(...(await fetchFiles(ctx, { attachments: msg.attachments ?? [] })))
@@ -142,7 +147,7 @@ export default defineModule({
     }),
     defineFunction({
       name: "$messageID",
-      run: (ctx) => discord(ctx).message?.id ?? plain(eventField(ctx, "message_id")),
+      run: (ctx) => contextMessageId(ctx),
     }),
     read("$messageContent", (m) => m.content),
     read("$messageCreatedAt", (m) => snowflakeTime(m.id)),
@@ -372,7 +377,9 @@ export default defineModule({
       args: [opt(), opt(), arg.bool().optional()],
       run: (ctx, c, m, disablePing) => {
         const { container } = discord(ctx)
-        container.replyTo = messageTarget(ctx, "$reply", c, m)[1]
+        const [channel, id] = messageTarget(ctx, "$reply", c, m)
+        container.replyTo = id
+        container.replyChannel = channel
         container.replyPing = !disablePing
       },
     }),
@@ -418,7 +425,12 @@ export default defineModule({
       args: [arg.any()],
       run: (ctx, json) => {
         const data = typeof json === "string" ? (JSON.parse(json) as Value) : json
-        discord(ctx).container.embeds.push(...((Array.isArray(data) ? data : [data]) as APIEmbed[]))
+        const items = Array.isArray(data) ? data : [data]
+        items.forEach((e, i) => {
+          if (!e || typeof e !== "object" || Array.isArray(e))
+            throw new DefeatError(`$loadEmbeds: embed ${i + 1} is not an object`)
+        })
+        discord(ctx).container.embeds.push(...(items as APIEmbed[]))
       },
     }),
     defineFunction({
@@ -452,7 +464,9 @@ export default defineModule({
       args: ids,
       run: (ctx, c, m) =>
         then(findMessage(ctx, "$fetchComponents", c, m), (msg) => {
-          discord(ctx).container.components = [...(msg.components ?? [])]
+          const { container } = discord(ctx)
+          container.components = [...(msg.components ?? [])]
+          if ((msg.flags ?? 0) & 32768) container.flags |= 32768
         }),
     }),
     defineFunction({
@@ -497,7 +511,7 @@ export default defineModule({
         const files = container.files
         // the output channel chosen with $useChannel stays
         resetContainer(ctx)
-        return ok(client.rest.request("PATCH", `/channels/${channel}/messages/${id}`, body, undefined, files))
+        return ok(client.rest.request("PATCH", `/channels/${channel}/messages/${id}`, forEdit(body), undefined, files))
       },
     }),
     defineFunction({
@@ -507,13 +521,18 @@ export default defineModule({
         const { client } = discord(ctx)
         const channel = contextChannel(ctx, "$deleteMessage", c)
         const unique = [...new Set(messages)]
+        const reason = auditReason(undefined, ctx)
         let n = 0
         for (let i = 0; i < unique.length; i += 100) {
           const chunk = unique.slice(i, i + 100)
           if (chunk.length === 1)
-            n += await count(chunk, (id) => client.rest.request("DELETE", `/channels/${channel}/messages/${id}`))
+            n += await count(chunk, (id) =>
+              client.rest.request("DELETE", `/channels/${channel}/messages/${id}`, undefined, reason),
+            )
           else if (
-            await ok(client.rest.request("POST", `/channels/${channel}/messages/bulk-delete`, { messages: chunk }))
+            await ok(
+              client.rest.request("POST", `/channels/${channel}/messages/bulk-delete`, { messages: chunk }, reason),
+            )
           )
             n += chunk.length
         }
@@ -558,8 +577,12 @@ export default defineModule({
     act("$deleteAllMessageReactions", (client, c, m) =>
       client.rest.request("DELETE", `/channels/${c}/messages/${m}/reactions`),
     ),
-    act("$pinMessage", (client, c, m) => client.rest.request("PUT", `/channels/${c}/messages/pins/${m}`)),
-    act("$unpinMessage", (client, c, m) => client.rest.request("DELETE", `/channels/${c}/messages/pins/${m}`)),
+    act("$pinMessage", (client, c, m, reason) =>
+      client.rest.request("PUT", `/channels/${c}/messages/pins/${m}`, undefined, reason),
+    ),
+    act("$unpinMessage", (client, c, m, reason) =>
+      client.rest.request("DELETE", `/channels/${c}/messages/pins/${m}`, undefined, reason),
+    ),
     act("$publishMessage", (client, c, m) => client.rest.request("POST", `/channels/${c}/messages/${m}/crosspost`)),
     act("$removeAttachments", (client, c, m) =>
       client.rest.request("PATCH", `/channels/${c}/messages/${m}`, { attachments: [] }),

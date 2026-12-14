@@ -1,5 +1,5 @@
 import { arg, defineFunction, defineModule, type Value } from "@/core"
-import { discord } from "@/discord/data"
+import { auditReason, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import { interactionOf } from "@/discord/interactions"
 
@@ -45,7 +45,12 @@ export default defineModule({
         const { client, message } = discord(ctx)
         if (message)
           await client.rest
-            .request("DELETE", `/channels/${message.channel_id}/messages/${message.id}`)
+            .request(
+              "DELETE",
+              `/channels/${message.channel_id}/messages/${message.id}`,
+              undefined,
+              auditReason(undefined, ctx),
+            )
             .catch(failed(undefined))
       },
     }),

@@ -12,7 +12,7 @@ import {
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import { loadCommands } from "@/discord/commands/loader"
-import { contextGuild, contextUser, discord } from "@/discord/data"
+import { auditReason, contextGuild, contextUser, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import { syncCommands } from "@/discord/interactions"
 import { image } from "@/discord/shared/guild"
@@ -56,9 +56,12 @@ const editMe = (path: string, field: string) => (ctx: Ctx, url: string) =>
 const editGuildMe = (field: string, isImage: boolean) => (ctx: Ctx, guild: string, value?: string) =>
   ok(
     (isImage ? image(ctx, value) : Promise.resolve(value ?? null)).then((v) =>
-      discord(ctx).client.rest.request("PATCH", `/guilds/${contextGuild(ctx, "$setBotGuild", guild)}/members/@me`, {
-        [field]: v,
-      }),
+      discord(ctx).client.rest.request(
+        "PATCH",
+        `/guilds/${contextGuild(ctx, "$setBotGuild", guild)}/members/@me`,
+        { [field]: v },
+        auditReason(undefined, ctx),
+      ),
     ),
   )
 

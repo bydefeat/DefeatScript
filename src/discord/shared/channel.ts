@@ -185,8 +185,8 @@ export const parseEmoji = (text: string | undefined) => {
   return custom ? { id: custom[2] as string, name: null } : { id: null, name: text }
 }
 
-export const emojiText = (id: string | null | undefined, name: string | null | undefined) =>
-  id ? `<:${name ?? "_"}:${id}>` : (name ?? undefined)
+export const emojiText = (id: string | null | undefined, name: string | null | undefined, animated?: boolean) =>
+  id ? `<${animated ? "a" : ""}:${name ?? "_"}:${id}>` : (name ?? undefined)
 
 type Guild = { id: string; owner_id: string; roles: APIRole[] }
 

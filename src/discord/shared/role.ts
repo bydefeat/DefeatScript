@@ -1,7 +1,7 @@
 import { type APIRole, PermissionFlagsBits } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction } from "@/core"
 import type { DefeatClient } from "@/discord/client"
-import { contextGuild, discord } from "@/discord/data"
+import { auditReason, contextGuild, discord } from "@/discord/data"
 import {
   botOutranks,
   cdn,
@@ -106,14 +106,25 @@ export const getter = (name: string, get: (l: Loaded) => Out) =>
   })
 
 export const editRole = (ctx: Ctx, fn: string, g: string, role: string, body: unknown) =>
-  ok(discord(ctx).client.rest.request("PATCH", `/guilds/${contextGuild(ctx, fn, g)}/roles/${role}`, body))
+  ok(
+    discord(ctx).client.rest.request(
+      "PATCH",
+      `/guilds/${contextGuild(ctx, fn, g)}/roles/${role}`,
+      body,
+      auditReason(undefined, ctx),
+    ),
+  )
 
 export const createRole = async (ctx: Ctx, fn: string, g: string, body: unknown, position?: number) => {
   const { client } = discord(ctx)
   const guild = contextGuild(ctx, fn, g)
-  const created = await client.rest.request<APIRole>("POST", `/guilds/${guild}/roles`, body).catch(() => undefined)
+  const created = await client.rest
+    .request<APIRole>("POST", `/guilds/${guild}/roles`, body, auditReason(undefined, ctx))
+    .catch(() => undefined)
   if (created && position)
-    await client.rest.request("PATCH", `/guilds/${guild}/roles`, [{ id: created.id, position }]).catch(() => undefined)
+    await client.rest
+      .request("PATCH", `/guilds/${guild}/roles`, [{ id: created.id, position }], auditReason(undefined, ctx))
+      .catch(() => undefined)
   return created?.id
 }
 

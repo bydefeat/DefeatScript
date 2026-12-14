@@ -3,7 +3,7 @@ import type { Ctx, MaybePromise, Program } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import type { Command } from "@/discord/commands/prefix"
 import { findSlash, hasSlashCommands, loadSlashCommands, slashJSON } from "@/discord/commands/slash"
-import { Container } from "@/discord/container"
+import { Container, forEdit } from "@/discord/container"
 import { type DiscordData, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import { currentTenant, withTenant } from "@/discord/sandbox"
@@ -149,20 +149,22 @@ async function respondNow(client: DefeatClient, i: Interaction, c: Container): P
   }
   const payload = c.payload()
   if (!payload || !repliable(i)) return
-  if (b.followUp) {
+  // a follow-up needs an answer before it: as the first answer it is the reply itself
+  if (b.followUp && (a.deferred || a.replied)) {
     // the first follow-up after $defer replaces the "thinking…" message
     a.thinking = false
     return client.rest.request("POST", webhook(i), payload, undefined, c.files)
   }
   if (a.deferred || a.replied) {
     a.thinking = false
-    return client.rest.request("PATCH", `${webhook(i)}/messages/@original`, payload, undefined, c.files)
+    return client.rest.request("PATCH", `${webhook(i)}/messages/@original`, forEdit(payload), undefined, c.files)
   }
   a.replied = true
   const res = await callback<{ resource?: { message?: APIMessage } } | undefined>(
     client,
     i,
-    b.update ? 7 : 4,
+    // only a component's message can be updated (a modal's, when a component opened it): otherwise a reply
+    b.update && (i.type === 3 || (i.type === 5 && i.message)) ? 7 : 4,
     payload,
     c,
     b.withResponse ? "?with_response=true" : "",
@@ -246,7 +248,8 @@ export function listen<T>(
     if (e !== event) return
     const where = d as { guild_id?: string; channel_id?: string } | null
     if (tenant && (where?.guild_id ?? undefined) !== tenant.guild) return
-    if (tenant?.dm && where?.channel_id !== tenant.dm) return
+    // a DM tenant sees its own DM only; one without a channel (owner events) sees no DM at all
+    if (tenant && !tenant.guild && (where?.channel_id ?? undefined) !== tenant.dm) return
     queue = queue.then(() => (waiters.has(waiter) ? run(d as T) : undefined)).catch(() => {})
   }
   waiters.add(waiter)

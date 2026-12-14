@@ -81,7 +81,7 @@ export default defineModule({
       name: "$pollAnswerEmoji",
       run: async (ctx) => {
         const e = (await answer(ctx, "$pollAnswerEmoji")).media?.emoji
-        return e ? emojiText(e.id, e.name) : undefined
+        return e ? emojiText(e.id, e.name, e.animated) : undefined
       },
     }),
     defineFunction({

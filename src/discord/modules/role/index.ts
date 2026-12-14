@@ -1,6 +1,6 @@
 import { type APIRole, PermissionFlagsBits, RoleFlags } from "discord-api-types/v10"
 import { arg, defineFunction, defineModule } from "@/core"
-import { contextGuild, discord } from "@/discord/data"
+import { auditReason, contextGuild, discord } from "@/discord/data"
 import { flagNames, hex, ID, join, loadGuild, type Out, ok, PERMS, permBits, rank } from "@/discord/shared/member"
 import { count } from "@/discord/shared/message"
 import {
@@ -70,7 +70,14 @@ export default defineModule({
       args: [arg.string(), arg.string().rest()],
       run: async (ctx, g, roles) => {
         const guild = contextGuild(ctx, "$deleteRoles", g)
-        return count(roles, (r) => discord(ctx).client.rest.request("DELETE", `/guilds/${guild}/roles/${r}`))
+        return count(roles, (r) =>
+          discord(ctx).client.rest.request(
+            "DELETE",
+            `/guilds/${guild}/roles/${r}`,
+            undefined,
+            auditReason(undefined, ctx),
+          ),
+        )
       },
     }),
     defineFunction({
@@ -135,9 +142,12 @@ export default defineModule({
       args: [arg.string(), arg.string(), arg.number()],
       run: (ctx, g, r, position) =>
         ok(
-          discord(ctx).client.rest.request("PATCH", `/guilds/${contextGuild(ctx, "$editRolePosition", g)}/roles`, [
-            { id: r, position },
-          ]),
+          discord(ctx).client.rest.request(
+            "PATCH",
+            `/guilds/${contextGuild(ctx, "$editRolePosition", g)}/roles`,
+            [{ id: r, position }],
+            auditReason(undefined, ctx),
+          ),
         ),
     }),
     defineFunction({
@@ -196,7 +206,11 @@ export default defineModule({
       name: "$roleColor",
       brackets: false,
       args: [arg.string(), arg.string(), colorChoice],
-      run: async (ctx, g, r, which) => hex(colorOf((await loadRole(ctx, "$roleColor", g, r)).role, which)),
+      run: async (ctx, g, r, which) => {
+        // no color (0) is #000000, as the role's color property reads; a missing secondary color is empty
+        const c = colorOf((await loadRole(ctx, "$roleColor", g, r)).role, which)
+        return c == null ? null : (hex(c) ?? "#000000")
+      },
     }),
     defineFunction({
       name: "$roleIntColor",

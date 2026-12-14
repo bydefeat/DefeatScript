@@ -17,6 +17,7 @@ import {
   type Tag,
 } from "@/discord/shared/channel"
 import { request } from "@/discord/shared/guild"
+import { MAX_PAGINATED } from "@/discord/shared/paginate"
 import { plain, snowflakeTime } from "@/discord/views"
 
 const perms = enumOf("PermissionFlagsBits")
@@ -142,8 +143,17 @@ const stageChannel = (ctx: Ctx, id: string) => {
 const setTags = (ctx: Ctx, c: Ch, tags: Partial<Tag>[]) =>
   request<Ch>(ctx, "PATCH", `/channels/${c.id}`, { available_tags: tags })
 
-const cache = (ctx: Ctx, channels: Ch[]) => {
-  for (const c of channels) discord(ctx).client.cache.channels.set(c.id, c as never)
+/**
+ * Caches fetched channels of guild g as Discord returned them. A channel's guild_id is never filled in
+ * or replaced: the sandbox tells a tenant's channels by it, so a DM or another guild's channel cached as
+ * g's would become the tenant's own. A channel that names another guild is not cached.
+ */
+const cache = (ctx: Ctx, g: string | undefined, channels: Ch[]) => {
+  const { client } = discord(ctx)
+  for (const c of channels) {
+    if (!g || c.guild_id !== g) continue
+    client.cache.rememberChannel(c as never)
+  }
 }
 
 export default [
@@ -477,12 +487,18 @@ export default [
     args: [arg.string(), arg.string().optional()],
     run: async (ctx, guild, id) => {
       const g = contextGuild(ctx, "$fetchChannels", guild)
-      const channels = id
-        ? [await request<Ch>(ctx, "GET", `/channels/${id}`)]
-        : await request<Ch[]>(ctx, "GET", `/guilds/${g}/channels`)
+      if (id) {
+        const c = await request<Ch>(ctx, "GET", `/channels/${id}`)
+        if (c.guild_id !== g) throw new DefeatError(`$fetchChannels: channel ${id} is not in guild ${g}`)
+        cache(ctx, g, [c])
+        return
+      }
+      // the route names the guild: a channel listed there without guild_id is g's
+      const channels = await request<Ch[]>(ctx, "GET", `/guilds/${g}/channels`)
       cache(
         ctx,
-        channels.map((c) => ({ ...c, guild_id: g })),
+        g,
+        channels.map((c) => (c.guild_id === undefined ? { ...c, guild_id: g } : c)),
       )
     },
   }),
@@ -492,9 +508,13 @@ export default [
     args: [arg.string(), arg.bool().optional(), arg.bool().optional()],
     run: async (ctx, id, archived, priv) => {
       const c = await channelOf(ctx, "$fetchThreads", id)
+      const g = c.guild_id
+      if (!g) return
+      // threads listed under g's routes without a guild_id are g's; one naming another guild is skipped
+      const own = (threads: Ch[]) => threads.map((t) => (t.guild_id === undefined ? { ...t, guild_id: g } : t))
       if (!archived) {
-        const active = await maybe(request<{ threads: Ch[] }>(ctx, "GET", `/guilds/${c.guild_id}/threads/active`))
-        cache(ctx, active?.threads ?? [])
+        const active = await maybe(request<{ threads: Ch[] }>(ctx, "GET", `/guilds/${g}/threads/active`))
+        cache(ctx, g, own(active?.threads ?? []))
         return
       }
       let before = ""
@@ -506,7 +526,7 @@ export default [
           }>(ctx, "GET", `/channels/${c.id}/threads/archived/${priv ? "private" : "public"}?limit=100${before}`),
         )
         if (!page) return
-        cache(ctx, page.threads)
+        cache(ctx, g, own(page.threads))
         const last = page.threads.at(-1)
         if (!page.has_more || !last) return
         before = `&before=${encodeURIComponent(last.thread_metadata.archive_timestamp)}`
@@ -535,18 +555,12 @@ export default [
     run: async (ctx, id, content, returnId) => {
       const { container } = discord(ctx)
       container.content = content ?? ""
-      const payload = container.payload()
+      const channel = outputChannel(ctx, "$sendMessage", id)
+      const payload = container.payload(undefined, channel)
       const files = container.files
       resetContainer(ctx)
       if (!payload) return undefined
-      const sent = await request<APIMessage>(
-        ctx,
-        "POST",
-        `/channels/${outputChannel(ctx, "$sendMessage", id)}/messages`,
-        payload,
-        undefined,
-        files,
-      )
+      const sent = await request<APIMessage>(ctx, "POST", `/channels/${channel}/messages`, payload, undefined, files)
       return returnId ? sent.id : undefined
     },
   }),
@@ -682,11 +696,14 @@ export default [
     run: async (ctx, id, name, code, sep, full) => {
       const cid = contextChannel(ctx, "$transcript", id)
       const messages: APIMessage[] = []
-      for (let before = ""; ; ) {
+      // at most MAX_PAGINATED messages, like every paginated list: a huge channel cannot be read forever
+      for (let before = ""; messages.length < MAX_PAGINATED; ) {
         const page = await request<APIMessage[]>(ctx, "GET", `/channels/${cid}/messages?limit=100${before}`)
-        messages.push(...page)
         const last = page.at(-1)
-        if (page.length < 100 || !last) break
+        // a server that ignores before would hand back the same page forever
+        if (!last || `&before=${last.id}` === before) break
+        messages.push(...page.slice(0, MAX_PAGINATED - messages.length))
+        if (page.length < 100) break
         before = `&before=${last.id}`
       }
       const out: Value[] = []

@@ -1,5 +1,6 @@
 import type { APIMessage, APIWebhook } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
+import { forEdit } from "@/discord/container"
 import { contextChannel, discord } from "@/discord/data"
 import { enumOf, isId, maybe, ok, resetContainer, toDataURI, webhookProp } from "@/discord/shared/channel"
 import { request } from "@/discord/shared/guild"
@@ -79,7 +80,7 @@ export default defineModule({
           discord(ctx).client.rest.request(
             "PATCH",
             `${webhookPath(url)}/messages/${message}${query({ thread_id: thread, with_components: "true" })}`,
-            payload ?? { content: content ?? "" },
+            payload ? forEdit(payload) : { content: content ?? "" },
             undefined,
             files,
           ),

@@ -19,6 +19,7 @@ import {
   waitEvent,
   webhook,
 } from "@/discord/interactions"
+import { checkLength, LIMITS } from "@/discord/limits"
 import { loaded, loadGuild, type Member, memberProps } from "@/discord/shared/member"
 import { embedProps, messageProps } from "@/discord/shared/message-props"
 import { plain } from "@/discord/views"
@@ -314,6 +315,7 @@ export default defineModule({
       name: "$modal",
       args: [arg.string(), arg.string()],
       run: (ctx, id, title) => {
+        checkLength("$modal", "the title", title, LIMITS.modalTitle)
         if (interactionOf(ctx)) build(ctx).modal = { custom_id: id, title, components: [] }
       },
     }),

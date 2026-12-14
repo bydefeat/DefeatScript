@@ -53,7 +53,7 @@ const voiceGetter = (name: string, get: (v: APIVoiceState) => boolean | string |
   })
 
 const patchMember = (ctx: Ctx, fn: string, g: string, u: string, body: unknown, reason?: string) =>
-  ok(discord(ctx).client.rest.request("PATCH", target(ctx, fn, g, u), body, auditReason(reason)))
+  ok(discord(ctx).client.rest.request("PATCH", target(ctx, fn, g, u), body, auditReason(reason, ctx)))
 
 const editRoles = (name: string, edit: (current: string[], given: string[]) => string[]) =>
   defineFunction({
@@ -82,7 +82,17 @@ const eachRole = (name: string, method: "PUT" | "DELETE") =>
       const { rest } = discord(ctx).client
       let all = true
       for (const role of new Set(roles.filter((r): r is string => !!r)))
-        if (!(await ok(rest.request(method, `/guilds/${guild}/members/${user}/roles/${role}`)))) all = false
+        if (
+          !(await ok(
+            rest.request(
+              method,
+              `/guilds/${guild}/members/${user}/roles/${role}`,
+              undefined,
+              auditReason(undefined, ctx),
+            ),
+          ))
+        )
+          all = false
       return all
     },
   })
@@ -121,7 +131,7 @@ export default defineModule({
             "PUT",
             `/guilds/${contextGuild(ctx, "$ban", g)}/bans/${user}`,
             seconds ? { delete_message_seconds: seconds } : {},
-            auditReason(reason),
+            auditReason(reason, ctx),
           ),
         ),
     }),
@@ -134,7 +144,7 @@ export default defineModule({
             "DELETE",
             `/guilds/${contextGuild(ctx, "$unban", g)}/bans/${user}`,
             undefined,
-            auditReason(reason),
+            auditReason(reason, ctx),
           ),
         ),
     }),
@@ -148,7 +158,7 @@ export default defineModule({
       name: "$kick",
       args: [arg.string(), arg.string(), arg.string().optional()],
       run: (ctx, g, u, reason) =>
-        ok(discord(ctx).client.rest.request("DELETE", target(ctx, "$kick", g, u), undefined, auditReason(reason))),
+        ok(discord(ctx).client.rest.request("DELETE", target(ctx, "$kick", g, u), undefined, auditReason(reason, ctx))),
     }),
     defineFunction({
       name: "$timeout",
@@ -205,7 +215,7 @@ export default defineModule({
               "POST",
               `/guilds/${guild}/prune`,
               { days: days || 7, compute_prune_count: true, include_roles: include },
-              auditReason(reason),
+              auditReason(reason, ctx),
             )
         return request.then(
           (r) => r.pruned,

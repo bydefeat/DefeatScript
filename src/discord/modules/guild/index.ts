@@ -8,7 +8,7 @@ import type {
 } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
 import { parseDuration } from "@/core/stdlib/time"
-import { contextGuild, contextUser, discord } from "@/discord/data"
+import { contextGuild, contextUser, discord, eventGuild } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import { registerGuildCommands } from "@/discord/interactions"
 import { CHANNEL_TYPES } from "@/discord/shared/channel"
@@ -237,7 +237,8 @@ export default defineModule({
       brackets: false,
       args: [arg.string().rest()],
       run: (ctx, name) => {
-        if (!name?.length) return contextGuild(ctx, "$guildID")
+        // in a DM there is no guild: empty, as with $channelID outside a channel
+        if (!name?.length) return eventGuild(ctx) ? contextGuild(ctx, "$guildID") : undefined
         const wanted = name.join(";")
         return [...discord(ctx).client.cache.guilds.values()].find((g) => g.name === wanted)?.id ?? null
       },

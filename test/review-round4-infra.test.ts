@@ -215,3 +215,21 @@ test("login() after destroy() connects again and resolves", async () => {
   discord.message("!hi")
   await waitFor(() => discord.posts.some((p) => p.body.content === "hello"))
 })
+
+test("under sandbox, code of an event with no guild or DM (clientReady) sees no DM", async () => {
+  const { discord } = await start(
+    [{ type: "clientReady", code: "$let[id;$createMessageCollector[999;;saw $message;5s]]" }],
+    { sandbox: true },
+  )
+  // a DM channel: a sandboxed script may post there, so seeing the message would show
+  discord.routes.set("GET /channels/999", { id: "999", type: 1 })
+  await sleep(50)
+  discord.dispatch("MESSAGE_CREATE", {
+    id: "d1",
+    channel_id: "999",
+    content: "secret",
+    author: { id: "300", username: "u" },
+  })
+  await sleep(80)
+  expect(discord.posts.map((p) => p.body.content)).not.toContain("saw secret")
+})

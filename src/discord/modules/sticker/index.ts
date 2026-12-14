@@ -1,6 +1,6 @@
 import type { APISticker } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule, type MaybePromise, then, type Value } from "@/core"
-import { contextGuild, discord } from "@/discord/data"
+import { auditReason, contextGuild, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import { count, loadFile, nameOf, ok } from "@/discord/shared/message"
 import { stickerURL } from "@/discord/shared/message-props"
@@ -32,7 +32,14 @@ const getter = (name: string, get: (s: APISticker, ctx: Ctx) => MaybePromise<Val
 
 const edit = async (ctx: Ctx, fn: string, id: string, body: Record<string, string | undefined>) => {
   const s = await findSticker(ctx, fn, id)
-  return ok(discord(ctx).client.rest.request("PATCH", `/guilds/${s.guild_id}/stickers/${s.id}`, body))
+  return ok(
+    discord(ctx).client.rest.request(
+      "PATCH",
+      `/guilds/${s.guild_id}/stickers/${s.id}`,
+      body,
+      auditReason(undefined, ctx),
+    ),
+  )
 }
 
 export default defineModule({
@@ -78,7 +85,12 @@ export default defineModule({
           `sticker.${file.type.split(/[/;]/)[1]}`,
         )
         const s = await discord(ctx)
-          .client.rest.request<APISticker>("POST", `/guilds/${contextGuild(ctx, "$addSticker", guild)}/stickers`, form)
+          .client.rest.request<APISticker>(
+            "POST",
+            `/guilds/${contextGuild(ctx, "$addSticker", guild)}/stickers`,
+            form,
+            auditReason(undefined, ctx),
+          )
           .catch(failed(undefined))
         return s?.id
       },
@@ -91,6 +103,8 @@ export default defineModule({
           discord(ctx).client.rest.request(
             "DELETE",
             `/guilds/${contextGuild(ctx, "$deleteStickers", guild)}/stickers/${id}`,
+            undefined,
+            auditReason(undefined, ctx),
           ),
         ),
     }),

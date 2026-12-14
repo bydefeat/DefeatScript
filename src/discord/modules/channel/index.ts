@@ -266,7 +266,7 @@ export default defineModule({
       if (!e?.emoji_id) return e?.emoji_name ?? undefined
       const guild = discord(ctx).client.cache.guilds.get(c.guild_id ?? "")
       const found = guild?.emojis.find((x) => x.id === e.emoji_id)
-      return found ? emojiText(found.id, found.name) : undefined
+      return found ? emojiText(found.id, found.name, found.animated) : undefined
     }),
     getter("$forumDefaultSortOrder", (c) => enumOf("SortOrderType")[c.default_sort_order ?? -1]),
     getter("$forumDefaultThreadArchiveDuration", (c) =>

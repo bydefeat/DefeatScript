@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { extname } from "node:path"
 import type { APIMessage } from "discord-api-types/v10"
 import { type Ctx, DefeatError, guardedFetch, type MaybePromise, readBody, type Value } from "@/core"
-import { contextChannel, discord } from "@/discord/data"
+import { contextChannel, contextMessageId, discord } from "@/discord/data"
 
 export type Message = APIMessage & { guild_id?: string }
 
@@ -11,14 +11,17 @@ export const eventField = (ctx: Ctx, key: string): unknown =>
   (discord(ctx).event as Record<string, unknown> | undefined)?.[key]
 
 export const messageTarget = (ctx: Ctx, fn: string, channel?: string, id?: string): [string, string] => {
-  const message = id || discord(ctx).message?.id || (eventField(ctx, "message_id") as string | undefined)
+  const message = id || contextMessageId(ctx)
   if (!message) throw new DefeatError(`${fn} needs a message, pass a message ID`)
   return [contextChannel(ctx, fn, channel), message]
 }
 
 export const findMessage = (ctx: Ctx, fn: string, channel?: string, id?: string): MaybePromise<Message> => {
-  const { message, client } = discord(ctx)
+  const { message, client, interaction } = discord(ctx)
   if (message && (!id || id === message.id)) return message
+  // a component interaction carries the message its component is on
+  const own = !message ? (interaction as { message?: Message } | undefined)?.message : undefined
+  if (own?.id && (!id || id === own.id) && (!channel || channel === own.channel_id)) return own
   const [c, m] = messageTarget(ctx, fn, channel, id)
   return client.rest.request<Message>("GET", `/channels/${c}/messages/${m}`)
 }
