@@ -57,14 +57,16 @@ const deadline = (cancel?: AbortSignal, timeout?: number): AbortSignal | undefin
  */
 export const callLimits = { frames: 500 }
 
-/** Steps counted for a run and the detached code it starts without waiting ($async). */
+/** Steps (and buffer bytes) counted for a run and the detached code it starts without waiting ($async). */
 interface Budget {
   steps: number
+  /** Bytes of the buffers this run holds ($bufferAlloc) */
+  bytes: number
 }
 
 export class Ctx {
   /** Shared with $async forks, so a loop of $async cannot multiply the step limit. */
-  private budget: Budget = { steps: 0 }
+  private budget: Budget = { steps: 0, bytes: 0 }
   depth = 0
   /** Calls running inside one another right now, on this stack (see MAX_FRAMES) */
   frames = 0
@@ -92,6 +94,17 @@ export class Ctx {
     return this.budget.steps
   }
 
+  /**
+   * Takes `bytes` more (or, negative, gives them back) from what this run and its $async code may hold
+   * in buffers at once, or throws a DefeatError naming `what` when that would pass `limit`.
+   */
+  reserveBytes(bytes: number, limit: number, what: string): void {
+    const next = this.budget.bytes + bytes
+    if (bytes > 0 && next > limit)
+      throw new DefeatError(`${what}: this run would hold ${next} bytes of buffers, over the limit of ${limit}`)
+    this.budget.bytes = Math.max(0, next)
+  }
+
   /** Milliseconds left before this run's deadline (Infinity without a timeout). */
   remaining(): number {
     return this.deadlineAt - performance.now()
@@ -111,15 +124,24 @@ export class Ctx {
   }
 
   /**
-   * A context for code that runs detached from this one ($async, $setTimeout, $setInterval, $wsOn):
-   * its own step counter, depth, control flow state and time budget, bound to the scope that is
-   * current right now. Without it the detached code would read and write whichever scope the caller
-   * happened to be in (a $loop body, a local function) by the time it ran, and an interval would die
-   * with the deadline of the run that started it.
+   * A context for code that runs apart from this one ($async, $setTimeout, $setInterval, $wsOn, a
+   * page of $paginate): its own step counter, control flow state and time budget, bound to the scope
+   * that is current right now. Without it the detached code would read and write whichever scope the
+   * caller happened to be in (a $loop body, a local function) by the time it ran, and an interval would
+   * die with the deadline of the run that started it.
+   *
+   * It starts at this context's call depth and frame count: code a fork runs right away, inside the
+   * caller's own call, must not get a fresh maxDepth and callLimits.frames, or a recursion through it
+   * would never end before the engine's stack overflows. `detached` starts them at 0, for code that
+   * runs later from an empty stack (a timer, a socket event).
    */
-  fork(options: { scope?: Scope; shareSteps?: boolean; data?: Record<string, unknown> } = {}): Ctx {
+  fork(options: { scope?: Scope; shareSteps?: boolean; data?: Record<string, unknown>; detached?: boolean } = {}): Ctx {
     const limits = { ...this.limits, signal: deadline(this.env.cancel, this.env.timeout) }
     const c = new Ctx(options.scope ?? this.scope, limits, options.data ?? this.data, this.env)
+    if (!options.detached) {
+      c.depth = this.depth
+      c.frames = this.frames
+    }
     for (const [k, v] of this.functions) c.functions.set(k, v)
     // code started without waiting runs right after its caller, before any timer could fire: it
     // takes its steps from the same budget, or a loop of $async would freeze the bot a step limit
@@ -147,11 +169,19 @@ type Timer = ReturnType<typeof setTimeout>
 
 /** Named and unnamed timers and the sockets started by scripts, owned by whoever runs them so they can all be stopped. */
 export class Resources {
-  /** How many timers and sockets one owner (a client, a sandboxed guild) may have running at once */
-  static limits = { timers: 1000, sockets: 50, collectors: 100 }
+  /**
+   * How many timers, sockets and collectors one owner (a client, a sandboxed guild) may have running at
+   * once, how much detached code may be waiting at once (`pending`: $async code still running, $wait
+   * still waiting), and how many $wsOn listeners one socket takes (`listeners`).
+   */
+  static limits = { timers: 1000, sockets: 50, collectors: 100, pending: 1000, listeners: 50 }
   readonly named = { timeout: new Map<string, Timer>(), interval: new Map<string, Timer>() }
   readonly all = new Set<Timer>()
   readonly sockets = new Map<string, WebSocket>()
+  /** Sockets being opened ($ws still checking the address): they hold a place under limits.sockets */
+  connecting = 0
+  /** $async code still running and $wait still waiting, under limits.pending */
+  pending = 0
   /** Running collectors by ID, each with what stops it without running its end code */
   readonly collectors = new Map<string, (reason?: string) => void>()
 
@@ -162,6 +192,24 @@ export class Resources {
     this.all.delete(timer)
     if (name) this.named[kind].delete(name)
     return true
+  }
+
+  /**
+   * Counts one more piece of pending code (see limits.pending), or throws a DefeatError naming `what`
+   * when there are too many. Returns what gives the place back, once however often it is called.
+   */
+  hold(what: string): () => void {
+    if (this.pending >= Resources.limits.pending)
+      throw new DefeatError(
+        `${what}: too much code waiting at once (limit ${Resources.limits.pending} for $async and $wait); let some finish first`,
+      )
+    this.pending++
+    let held = true
+    return () => {
+      if (!held) return
+      held = false
+      this.pending--
+    }
   }
 
   /** A socket id nobody can guess, so one script cannot reach another's socket by counting. */

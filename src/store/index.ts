@@ -1,4 +1,4 @@
-import type { Value } from "@/core"
+import { toJSON, type Value } from "@/core"
 import type { SqliteDatabase, Store } from "@/store/types"
 
 export type { Store } from "@/store/types"
@@ -91,10 +91,10 @@ export async function sqliteStore(
     set: (key, value, ttl) => {
       setStmt.run(
         key,
-        // JSON has no NaN or Infinity: kept as their text, which a script reads the same, not as null
-        JSON.stringify(value, (_, x) =>
-          typeof x === "bigint" || (typeof x === "number" && !Number.isFinite(x)) ? String(x) : x,
-        ),
+        // JSON has no NaN or Infinity: kept as their text, which a script reads the same, not as null.
+        // The text is capped as it is written: a value that holds one array many times over can be
+        // small in memory and gigabytes as text
+        toJSON(value, { nonFinite: "text" }) ?? "null",
         ttl ? Date.now() + ttl : 0,
       )
     },

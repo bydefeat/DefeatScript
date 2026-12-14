@@ -1,5 +1,5 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
-import { sized } from "@/core/stdlib/limits"
+import { replaceBounded, sized } from "@/core/stdlib/limits"
 import { regexReplace } from "@/core/stdlib/regex"
 
 const ALPHANUMERIC = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -18,11 +18,6 @@ const words = (s: string) =>
     .split(/[^\p{L}\d]+/u)
     .filter(Boolean)
     .map((w) => w.toLowerCase())
-
-const limited = (amount: number | undefined, replacement: string) => {
-  let i = 0
-  return (m: string) => (amount === undefined || amount < 0 || ++i <= amount ? replacement : m)
-}
 
 export default defineModule({
   name: "string",
@@ -88,7 +83,8 @@ export default defineModule({
     defineFunction({
       name: "$replace",
       args: [arg.string(), arg.string(), arg.string(), arg.number().optional()],
-      run: (_ctx, s, match, replacement, amount) => s.replaceAll(match, limited(amount, replacement)),
+      // the replacement is taken literally ($& is not the match), and the result's size is checked as it grows
+      run: (_ctx, s, match, replacement, amount) => replaceBounded("$replace", s, match, replacement, true, amount),
     }),
     defineFunction({
       name: "$replaceRegex",
@@ -100,7 +96,8 @@ export default defineModule({
       name: "$advancedReplace",
       args: [arg.string(), arg.string().rest()],
       run: (_ctx, s, pairs) => {
-        for (let i = 0; i < pairs.length; i += 2) s = s.replaceAll(pairs[i] ?? "", pairs[i + 1] ?? "")
+        for (let i = 0; i < pairs.length; i += 2)
+          s = replaceBounded("$advancedReplace", s, pairs[i] ?? "", pairs[i + 1] ?? "", false)
         return s
       },
     }),

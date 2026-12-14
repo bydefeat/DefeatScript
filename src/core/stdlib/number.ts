@@ -1,4 +1,6 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
+import { MAX_BIGINT_DIGITS } from "@/core/stdlib/limits"
+import { DefeatError } from "@/core/syntax/ast"
 
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 })
 
@@ -74,7 +76,18 @@ export default defineModule({
     defineFunction({
       name: "$separateBigint",
       args: [arg.string(), arg.string().optional()],
-      run: (_ctx, n, sep) => separate(BigInt(n), sep),
+      run: (_ctx, n, sep) => {
+        // reading and formatting a number of millions of digits takes seconds, in one step
+        if (n.length > MAX_BIGINT_DIGITS)
+          throw new DefeatError(`$separateBigint: a number of ${n.length} digits is too large`)
+        let big: bigint
+        try {
+          big = BigInt(n)
+        } catch {
+          throw new DefeatError(`$separateBigint expects an integer, got "${n}"`)
+        }
+        return separate(big, sep)
+      },
     }),
     defineFunction({
       name: "$randomNumber",

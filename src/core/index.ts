@@ -33,7 +33,7 @@ export {
   then,
 } from "@/core/runtime/run"
 export { Scope } from "@/core/runtime/scope"
-export { looseEquals, stringify, truthy, type Value } from "@/core/runtime/value"
+export { type JSONOptions, looseEquals, stringify, toJSON, truthy, type Value } from "@/core/runtime/value"
 export { stdlib } from "@/core/stdlib"
 export { regexLimits } from "@/core/stdlib/regex"
 export { parseDuration } from "@/core/stdlib/time"

@@ -1,4 +1,5 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
+import { MAX_BIGINT_DIGITS } from "@/core/stdlib/limits"
 import { DefeatError } from "@/core/syntax/ast"
 
 const fold = (name: string, fn: (a: number, b: number) => number) =>
@@ -12,7 +13,7 @@ const fold = (name: string, fn: (a: number, b: number) => number) =>
   })
 
 /** About 24,000 decimal digits: past this, products and their text take seconds, in one step */
-const BIGINT_HEX = 20_000
+const BIGINT_HEX = MAX_BIGINT_DIGITS
 
 const bigFold = (name: string, fn: (a: bigint, b: bigint) => bigint) =>
   defineFunction({

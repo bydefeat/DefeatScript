@@ -3,6 +3,7 @@ import { guardedFetch, readBody } from "@/core/net"
 import type { Ctx } from "@/core/runtime/run"
 import type { Value } from "@/core/runtime/value"
 import { encode } from "@/core/stdlib/crypto"
+import { quoteBigIntegers } from "@/core/stdlib/json"
 import { DefeatError } from "@/core/syntax/ast"
 
 interface Http {
@@ -24,7 +25,9 @@ const decode = async (ctx: Ctx, res: Response, forced?: string): Promise<Value> 
   const bytes = await readBody(res, ctx.env.net.maxBytes)
   const text = () => new TextDecoder().decode(bytes)
   const type = res.headers.get("content-type")?.split(";")[0] ?? ""
-  if (forced === "Json" || (!forced && type === "application/json")) return JSON.parse(text()) as Value
+  // snowflakes and other 64-bit ids keep their exact digits, as with $jsonParse
+  if (forced === "Json" || (!forced && type === "application/json"))
+    return JSON.parse(quoteBigIntegers(text())) as Value
   if (forced === "Text") return text()
   if (type.includes("image")) return encode(bytes, "base64")
   return text()

@@ -148,6 +148,8 @@ const schedule = (kind: "timeout" | "interval") =>
       // the scope is the one where the timer was set ($loop's variable included), not wherever the
       // run that set it happens to be when it fires
       const scope = ctx.scope
+      /** An interval's tick still running (it waits): the next one is skipped, ticks never pile up */
+      let running = false
       const tick = async () => {
         const forget = () => {
           timers.all.delete(id)
@@ -159,11 +161,16 @@ const schedule = (kind: "timeout" | "interval") =>
           return forget()
         }
         if (kind === "timeout") forget()
+        if (running) return
+        running = true
         // every tick gets a fresh context: its own step budget and scope, no interleaving with other ticks
-        const forked = ctx.fork({ scope })
+        const forked = ctx.fork({ scope, detached: true })
         await Promise.resolve()
           .then(() => code(forked))
           .catch((e) => ctx.onError?.(e))
+          .finally(() => {
+            running = false
+          })
       }
       const id = kind === "timeout" ? setTimeout(tick, ms) : setInterval(tick, Math.max(ms, 10))
       timers.all.add(id)
@@ -193,14 +200,19 @@ export default defineModule({
           const signal = ctx.limits.signal
           // a run that is already over does not wait out the whole duration first
           if (signal?.aborted || ctx.remaining() <= 0) return reject(new DefeatError("Run aborted"))
+          const ms = delay(duration)
+          // counted while it waits: thousands of $async each waiting an hour would hold their contexts
+          const release = ctx.resources.hold("$wait")
           const abort = () => {
             clearTimeout(timer)
+            release()
             reject(new DefeatError("Run aborted"))
           }
           const timer = setTimeout(() => {
             signal?.removeEventListener("abort", abort)
+            release()
             resolve("")
-          }, delay(duration))
+          }, ms)
           signal?.addEventListener("abort", abort, { once: true })
         }),
     }),

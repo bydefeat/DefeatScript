@@ -1,6 +1,6 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
 import type { Ctx } from "@/core/runtime/run"
-import { stringify, type Value } from "@/core/runtime/value"
+import { joinBounded, stringify, toJSON, type Value } from "@/core/runtime/value"
 import { DefeatError } from "@/core/syntax/ast"
 
 type Container = Value[] | { [key: string]: Value }
@@ -43,9 +43,10 @@ const setPath = (v: Value | undefined, keys: string[], value: Value | undefined)
 
 /**
  * The JSON text with every integer too large for a number (snowflakes, 64-bit ids) put in quotes, so
- * it parses to its exact digits instead of a rounded number. Strings in the JSON are left alone.
+ * it parses to its exact digits instead of a rounded number. Strings in the JSON are left alone, and
+ * so is anything that is not a valid JSON number (-0012…): quoting it would make invalid JSON valid.
  */
-const quoteBigIntegers = (text: string): string => {
+export const quoteBigIntegers = (text: string): string => {
   if (!/\d{16}/.test(text)) return text
   let out = ""
   let last = 0
@@ -60,7 +61,7 @@ const quoteBigIntegers = (text: string): string => {
     let end = i + 1
     while (end < text.length && /[\d.eE+-]/.test(text.charAt(end))) end++
     const token = text.slice(i, end)
-    if (/^-?\d{16,}$/.test(token) && !Number.isSafeInteger(Number(token))) {
+    if (/^-?[1-9]\d{15,}$/.test(token) && !Number.isSafeInteger(Number(token))) {
       out += `${text.slice(last, i)}"${token}"`
       last = end
     }
@@ -144,7 +145,7 @@ export default defineModule({
     defineFunction({
       name: "$jsonStringify",
       args: [arg.string(), arg.number().optional()],
-      run: (ctx, name, space) => JSON.stringify(ctx.scope.get(name), null, space || undefined),
+      run: (ctx, name, space) => toJSON(ctx.scope.get(name), { space: space || undefined }),
     }),
     defineFunction({
       name: "$jsonSet",
@@ -180,7 +181,7 @@ export default defineModule({
       args: [arg.string(), arg.string().optional()],
       run: (ctx, name, sep = ", ") => {
         const json = stored(ctx, name)
-        return json && Object.values(json).map(stringify).join(sep)
+        return json && joinBounded(Object.values(json), sep)
       },
     }),
     defineFunction({

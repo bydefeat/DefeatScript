@@ -12,19 +12,33 @@ const store = (ctx: Ctx) => {
 
 const get = (ctx: Ctx, name: string) => store(ctx).get(name)
 
+/**
+ * Largest buffer (`each`), and most bytes of buffers one run and its $async code hold at once
+ * (`total`): without a total, sixty buffers of the largest size are a gigabyte.
+ */
+export const bufferLimits = { each: 16_777_216, total: 67_108_864 }
+
 const sized = (bytes: number) => {
-  if (!Number.isInteger(bytes) || bytes < 0 || bytes > 16_777_216)
-    throw new RangeError("bytes must be an integer from 0 to 16777216")
-  return new Uint8Array(bytes)
+  if (!Number.isInteger(bytes) || bytes < 0 || bytes > bufferLimits.each)
+    throw new RangeError(`bytes must be an integer from 0 to ${bufferLimits.each}`)
+  return bytes
+}
+
+/** Stores a new buffer of `bytes` under `key`, the one it replaces given back first. */
+const put = (ctx: Ctx, name: string, key: string, bytes: number, from?: Uint8Array) => {
+  const map = store(ctx)
+  const old = map.get(key)?.length ?? 0
+  ctx.reserveBytes(sized(bytes) - old, bufferLimits.total, name)
+  const next = new Uint8Array(bytes)
+  if (from) next.set(from.subarray(0, bytes))
+  map.set(key, next)
 }
 
 const alloc = (name: string) =>
   defineFunction({
     name,
     args: [arg.string(), arg.number()],
-    run: (ctx, key, bytes) => {
-      store(ctx).set(key, sized(bytes))
-    },
+    run: (ctx, key, bytes) => put(ctx, name, key, bytes),
   })
 
 const view = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength)
@@ -76,10 +90,7 @@ export default defineModule({
       args: [arg.string(), arg.number()],
       run: (ctx, key, length) => {
         const b = get(ctx, key)
-        if (!b) return
-        const next = sized(length)
-        next.set(b.subarray(0, length))
-        store(ctx).set(key, next)
+        if (b) put(ctx, "$bufferResize", key, length, b)
       },
     }),
     defineFunction({

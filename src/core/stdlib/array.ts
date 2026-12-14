@@ -1,8 +1,9 @@
 import { arg, defineFunction, defineModule, type Lazy, type LazyExpr } from "@/core/define"
 import { type Ctx, type MaybePromise, type Result, repeat, Signal, then } from "@/core/runtime/run"
-import { looseEquals, stringify, type Value } from "@/core/runtime/value"
+import { joinBounded, looseMatcher, stringify, uniqueItems, type Value } from "@/core/runtime/value"
 import { parseJSON } from "@/core/stdlib/json"
-import { MAX_ARRAY, sized } from "@/core/stdlib/limits"
+import { capped, MAX_ARRAY, sized } from "@/core/stdlib/limits"
+import { DefeatError } from "@/core/syntax/ast"
 
 const SPLITS = "splits"
 const segmenter = new Intl.Segmenter()
@@ -17,13 +18,29 @@ const edit = (ctx: Ctx, name: string, fn: (a: Value[]) => Value | undefined | vo
   if (!a) return
   const copy = [...a]
   const r = fn(copy)
-  ctx.scope.set(name, copy)
+  // a variable is checked like a returned array: one too long is never stored, so it cannot keep growing
+  ctx.scope.set(name, capped(`Array "${name}"`, copy))
   return r
 }
 
 const output = (ctx: Ctx, other: string | undefined, a: Value[]) => {
   if (!other) return a
-  ctx.scope.set(other, a)
+  ctx.scope.set(other, capped(`Array "${other}"`, a))
+}
+
+/** text.split(sep) for a variable, refused past MAX_ARRAY parts before more than that are made */
+const splitCapped = (name: string, text: string, sep: string): string[] => {
+  const parts = text.split(sep, MAX_ARRAY + 1)
+  if (parts.length > MAX_ARRAY) throw new DefeatError(`${name}: the text splits into over ${MAX_ARRAY} parts`)
+  return parts
+}
+
+/** Index of the first (or last) item looseEquals to v, comparing at most MAX_STRING characters of item text in all */
+const indexOf = (ctx: Ctx, name: string, v: Value, last: boolean) => {
+  const a = list(ctx, name)
+  if (!a) return -1
+  const matches = looseMatcher(v)
+  return last ? a.findLastIndex(matches) : a.findIndex(matches)
 }
 
 const returned = (body: Lazy) => () => then(body(), (r) => (r instanceof Signal && r.type === "return" ? r.value : r))
@@ -117,19 +134,6 @@ const shuffle = (a: Value[]) => {
   }
 }
 
-/** First occurrences under looseEquals in one pass (looseEquals compares string forms, so a Set of them matches it). */
-const unique = (a: readonly Value[]): Value[] => {
-  const seen = new Set<string>()
-  const out: Value[] = []
-  for (const x of a) {
-    const key = stringify(x)
-    if (seen.has(key)) continue
-    seen.add(key)
-    out.push(x)
-  }
-  return out
-}
-
 export default defineModule({
   name: "array",
   functions: [
@@ -147,7 +151,8 @@ export default defineModule({
     defineFunction({
       name: "$arrayLoad",
       args: [arg.string(), arg.string().optional(), arg.string().rest().optional()],
-      run: (ctx, name, sep, values) => ctx.scope.set(name, sep === undefined ? [] : values.join(";").split(sep)),
+      run: (ctx, name, sep, values) =>
+        ctx.scope.set(name, sep === undefined ? [] : splitCapped("$arrayLoad", values.join(";"), sep)),
     }),
     defineFunction({
       name: "$arrayUnload",
@@ -175,22 +180,25 @@ export default defineModule({
     defineFunction({
       name: "$arrayJoin",
       args: [arg.string(), arg.string().optional()],
-      run: (ctx, name, sep = ", ") => list(ctx, name)?.map(stringify).join(sep),
+      run: (ctx, name, sep = ", ") => {
+        const a = list(ctx, name)
+        return a && joinBounded(a, sep)
+      },
     }),
     defineFunction({
       name: "$arrayIncludes",
       args: [arg.string(), arg.any()],
-      run: (ctx, name, v) => list(ctx, name)?.some((x) => looseEquals(x, v)) ?? false,
+      run: (ctx, name, v) => indexOf(ctx, name, v, false) !== -1,
     }),
     defineFunction({
       name: "$arrayIndexOf",
       args: [arg.string(), arg.any()],
-      run: (ctx, name, v) => list(ctx, name)?.findIndex((x) => looseEquals(x, v)) ?? -1,
+      run: (ctx, name, v) => indexOf(ctx, name, v, false),
     }),
     defineFunction({
       name: "$arrayLastIndexOf",
       args: [arg.string(), arg.any()],
-      run: (ctx, name, v) => list(ctx, name)?.findLastIndex((x) => looseEquals(x, v)) ?? -1,
+      run: (ctx, name, v) => indexOf(ctx, name, v, true),
     }),
     defineFunction({
       name: "$arrayRandomIndex",
@@ -264,12 +272,13 @@ export default defineModule({
     defineFunction({
       name: "$arrayConcat",
       args: [arg.string().optional(), arg.string().rest()],
-      run: (ctx, name, names) =>
-        output(
-          ctx,
-          name,
-          names.flatMap((n) => list(ctx, n) ?? []),
-        ),
+      run: (ctx, name, names) => {
+        const lists = names.map((n) => list(ctx, n) ?? [])
+        // counted before anything is copied: concatenating an array with itself doubles it every call
+        const total = lists.reduce((sum, a) => sum + a.length, 0)
+        if (total > MAX_ARRAY) throw new DefeatError(`$arrayConcat: ${total} items is over the limit of ${MAX_ARRAY}`)
+        return output(ctx, name, lists.flat())
+      },
     }),
     defineFunction({
       name: "$arraySlice",
@@ -284,7 +293,7 @@ export default defineModule({
       args: [arg.string(), arg.string().optional()],
       run: (ctx, name, other) => {
         const a = list(ctx, name)
-        return a && output(ctx, other, unique(a))
+        return a && output(ctx, other, uniqueItems(a))
       },
     }),
     defineFunction({
@@ -381,28 +390,35 @@ export default defineModule({
     defineFunction({
       name: "$textSplit",
       args: [arg.string(), arg.string()],
-      run: (ctx, s, sep) => ctx.scope.set(SPLITS, s.split(sep)),
+      run: (ctx, s, sep) => ctx.scope.set(SPLITS, splitCapped("$textSplit", s, sep)),
     }),
     defineFunction({
       name: "$segmentTextSplit",
       args: [arg.string()],
-      run: (ctx, s) =>
-        ctx.scope.set(
-          SPLITS,
-          Array.from(segmenter.segment(s), (x) => x.segment),
-        ),
+      run: (ctx, s) => {
+        const parts: string[] = []
+        for (const x of segmenter.segment(s)) {
+          if (parts.length >= MAX_ARRAY)
+            throw new DefeatError(`$segmentTextSplit: the text splits into over ${MAX_ARRAY} parts`)
+          parts.push(x.segment)
+        }
+        ctx.scope.set(SPLITS, parts)
+      },
     }),
     defineFunction({ name: "$splitText", args: [arg.number()], run: (ctx, i) => list(ctx, SPLITS)?.[i] }),
     defineFunction({ name: "$getSplitTextLength", run: (ctx) => list(ctx, SPLITS)?.length }),
     defineFunction({
       name: "$getTextSplitIndex",
       args: [arg.string()],
-      run: (ctx, v) => list(ctx, SPLITS)?.findIndex((x) => looseEquals(x, v)),
+      run: (ctx, v) => (list(ctx, SPLITS) ? indexOf(ctx, SPLITS, v, false) : undefined),
     }),
     defineFunction({
       name: "$splitTextJoin",
       args: [arg.string()],
-      run: (ctx, sep) => list(ctx, SPLITS)?.map(stringify).join(sep),
+      run: (ctx, sep) => {
+        const a = list(ctx, SPLITS)
+        return a && joinBounded(a, sep)
+      },
     }),
   ],
 })

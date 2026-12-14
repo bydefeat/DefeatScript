@@ -270,9 +270,13 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 - **Limits.**
   - A run stops after 100 000 steps. `$async` code takes its steps from the same budget, so a loop of `$async` cannot multiply it.
   - Calls nest at most 200 levels deep in the source, and one condition holds at most 1 000 operators. At run time at most 500 calls run inside one another (`callLimits.frames`), so a deep recursion ends with a clear error before the engine's own stack runs out, on Node as on Bun.
-  - Each client (and under `sandbox` each guild) runs at most 1 000 timers and 50 sockets at once (`Resources.limits`).
+  - Each client (and under `sandbox` each guild) runs at most 1 000 timers and 50 sockets at once, has at most 1 000 `$async` blocks and `$wait`s waiting at once, and takes at most 50 `$wsOn` listeners per socket (`Resources.limits`). A socket counts from the moment `$ws` starts opening it. An interval skips a tick while its previous tick is still running.
+  - Code a fork runs right away (a `$paginate` page) continues its caller's call depth, so recursion through it still ends at `maxDepth`.
   - `timeout` bounds its time, and is checked on every step: a run that never waits still stops on time.
-  - No call returns, and no text joins into, a string over 10 million characters or an array over 1 million items. `$inflate` stops at that size while it unpacks, and big integers stop at about 24 000 digits.
+  - No call returns, and no text joins into, a string over 10 million characters or an array over 1 million items. No variable holds a longer array either (`$textSplit`, `$arrayConcat`, `$arrayPush`...). `$inflate` stops at that size while it unpacks, and big integers stop at about 24 000 digits (`$separateBigint` too).
+  - Text is checked while it is built, not after: an array that holds the same array many times over, written as JSON, and a replacement such as `$replaceRegex[...;$&$&$&...]` stop as soon as they pass the limit.
+  - One run and its `$async` code hold at most 64 MiB of buffers in all (16 MiB each).
+  - `$log`, `$chalkLog` and `$logger` write at most 4 000 characters per call, and drop terminal escape sequences and control characters from the script's text.
 - **Network.**
   - Every URL a script fetches is checked after DNS resolution, and checked again on every redirect.
   - Private, loopback and link-local addresses are refused unless `allowPrivateNetwork` is set.
@@ -280,7 +284,7 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
   - A redirect to another origin drops `Authorization`, `Cookie` and `Proxy-Authorization`.
   - Response bodies are capped at 25 MiB.
   - `$ws` resolves the host again when it connects, so plain `ws://` is allowed only to IP addresses; use `wss://` for host names. `allowPrivateNetwork` lifts this.
-- **Regex.** A JavaScript regex cannot be interrupted. Patterns like `(a+)+$`, `(a|a)*$` or `\w*\w*\w*x` take exponential or high polynomial time on text that almost matches. `$replaceRegex` therefore runs any pattern that can backtrack (one with `*`, `+`, `?`, `{` or `|`), on text of any length, in a worker thread. The bot waits for that worker at most `regexLimits.timeout` (250 ms, exported from `@bydefeat/defeatscript/core`) or what is left of the run's `timeout`, then stops it and reports an error. Where worker threads are unavailable it falls back to refusing nested quantifiers.
+- **Regex.** A JavaScript regex cannot be interrupted. Patterns like `(a+)+$`, `(a|a)*$` or `\w*\w*\w*x` take exponential or high polynomial time on text that almost matches. `$replaceRegex` therefore runs any pattern that can backtrack (one with `*`, `+`, `?`, `{` or `|`), on text of any length, in a worker thread, and so does any long pattern over long text (text length times pattern length over 10 million). Starting a worker is not counted against the limit. The bot waits for that worker at most `regexLimits.timeout` (250 ms, exported from `@bydefeat/defeatscript/core`) or what is left of the run's `timeout`, then stops it and reports an error. Where worker threads are unavailable it falls back to refusing nested quantifiers.
 - **Sandbox.** With `sandbox: true` each guild's scripts act as if the bot were only in that guild:
   - Discord requests and gateway commands must target that guild. This includes the script's reply and its `$deleteIn`, and scheduled code, which runs as the guild that scheduled it.
   - Channels named in a request body must be that guild's too: a reply or forward's `message_reference`, a voice move's or stage's `channel_id`, and a follow's `webhook_channel_id`.
@@ -303,7 +307,7 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
     | `schedules` | 100 schedules waiting (`$schedule`) | `$schedule` fails |
     | `invalidRequests` | 1 000 of its requests refused by Discord (401, 403, 429) in 10 minutes | its requests fail until the 10 minutes are over, so one guild cannot bring the whole bot near Discord's IP ban |
 
-    `$sandboxUsage[requests|runs|storeKeys|storeBytes|schedules|invalidRequests]` and `$sandboxLimit[...]` let a server's scripts see where they stand. Store quotas cover the client's `store`; DefeatDB's own tables are not counted.
+    `$sandboxUsage[requests|runs|storeKeys|storeBytes|schedules|invalidRequests]` and `$sandboxLimit[...]` let a server's scripts see where they stand. Store quotas cover the client's `store`; DefeatDB keeps its own data within the same limits, counted separately.
 
 ## Command line
 
@@ -338,9 +342,9 @@ await run(compile("Hello $toUpperCase[world]!", registry)) // "Hello WORLD!"
 - After `$defer`, the "thinking…" message is no longer deleted when the script ends without a reply. `$async` code, timers and `$schedule` can still answer it.
 - Under `sandbox`, DM channels accept only sending, and the cache shows a script only its own guild.
 - Under `sandbox`, each DM channel is its own tenant: stored keys of DM scripts move from the prefix `tenant:dm:` to `tenant:dm-<channel id>:`, and DefeatDB data follows. Data saved in DMs before the upgrade is not visible there any more.
-- `1.50 == $get[x]` is now true when `x` holds the text `1.50`: a number and a text that spells the same number are equal.
+- `1.50 == $get[x]` is now true when `x` holds the text `1.50`: a number and a text that spells the same number in decimal (`1.50`, `007`, `1e3`) are equal. `0x10` and `0b10000` are not 16. `$arrayUnique` drops exactly what `$arrayIncludes` calls equal.
 - Text such as `$get[file].txt` keeps `.txt` when the value is text; before, it was read as a property and lost.
-- JSON integers too large for a number (snowflakes) are kept as their exact digits, as text.
+- JSON integers too large for a number (snowflakes) are kept as their exact digits, as text, in `$httpRequest` results too.
 - A local function's parameters no longer overwrite a variable of the same name where the function was defined, and `$setTimeout`/`$setInterval` code sees the variables of the place it was set (a `$loop`'s variable included).
 - `$ws` refuses plain `ws://` to host names unless `allowPrivateNetwork` is set.
 - `$pathResolve` is now `unsafe`: it reveals the bot's working directory.

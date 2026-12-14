@@ -331,10 +331,13 @@ export default defineModule({
       name: "$async",
       args: [arg.lazy()],
       run: (ctx, body) => {
+        // counted until it ends: a loop of $async around a long $wait would otherwise pile up contexts
+        const release = ctx.resources.hold("$async")
         const forked = ctx.fork({ shareSteps: true })
         Promise.resolve()
           .then(() => body(forked))
           .catch((e) => ctx.onError?.(e))
+          .finally(release)
         return ""
       },
     }),
