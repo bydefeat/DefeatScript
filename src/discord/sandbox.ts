@@ -41,7 +41,7 @@ const channelGuild = async (client: DefeatClient, id: string): Promise<string | 
   const channel = (await asFramework(() => client.rest.request<APIChannel>("GET", `/channels/${id}`))) as APIChannel & {
     guild_id?: string
   }
-  client.cache.channels.set(id, channel)
+  client.cache.rememberChannel(channel)
   return channel.guild_id ?? null
 }
 

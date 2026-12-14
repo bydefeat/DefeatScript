@@ -319,7 +319,7 @@ export class DefeatClient {
     const cached = this.cache.channels.get(id)
     if (cached) return cached
     const channel = await this.rest.request<APIChannel>("GET", `/channels/${id}`)
-    this.cache.channels.set(id, channel)
+    this.cache.rememberChannel(channel)
     return channel
   }
 

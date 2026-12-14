@@ -74,7 +74,24 @@ export interface Build {
 }
 
 const builds = new WeakMap<Container, Build>()
-const acks = new WeakMap<Interaction, { replied?: boolean; deferred?: boolean }>()
+interface Ack {
+  replied?: boolean
+  deferred?: boolean
+  /** deferred with "thinking…" ($defer) and not yet replaced by a response */
+  thinking?: boolean
+  /** responses to one interaction run one after another, so a second handler never races the first */
+  queue?: Promise<unknown>
+}
+
+const acks = new WeakMap<Interaction, Ack>()
+
+/** Runs fn after every earlier response to the same interaction has settled. */
+export const serial = <T>(i: Interaction, fn: () => Promise<T>): Promise<T> => {
+  const a = ack(i)
+  const run = (a.queue ?? Promise.resolve()).then(fn, fn)
+  a.queue = run.catch(() => {})
+  return run
+}
 
 export const buildOf = (container: Container): Build => {
   const b = builds.get(container) ?? { choices: [] }
@@ -84,7 +101,7 @@ export const buildOf = (container: Container): Build => {
 
 export const build = (ctx: Ctx): Build => buildOf(discord(ctx).container)
 
-export const ack = (i: Interaction) => {
+export const ack = (i: Interaction): Ack => {
   const a = acks.get(i) ?? {}
   acks.set(i, a)
   return a
@@ -111,7 +128,10 @@ export const callback = <T = unknown>(
     container?.files,
   )
 
-async function respond(client: DefeatClient, i: Interaction, c: Container): Promise<APIMessage | undefined> {
+const respond = (client: DefeatClient, i: Interaction, c: Container): Promise<APIMessage | undefined> =>
+  serial(i, () => respondNow(client, i, c))
+
+async function respondNow(client: DefeatClient, i: Interaction, c: Container): Promise<APIMessage | undefined> {
   const b = buildOf(c)
   const a = ack(i)
   if (i.type === 4) {
@@ -125,9 +145,15 @@ async function respond(client: DefeatClient, i: Interaction, c: Container): Prom
   }
   const payload = c.payload()
   if (!payload || !repliable(i)) return
-  if (b.followUp) return client.rest.request("POST", webhook(i), payload, undefined, c.files)
-  if (a.deferred || a.replied)
+  if (b.followUp) {
+    // the first follow-up after $defer replaces the "thinking…" message
+    a.thinking = false
+    return client.rest.request("POST", webhook(i), payload, undefined, c.files)
+  }
+  if (a.deferred || a.replied) {
+    a.thinking = false
     return client.rest.request("PATCH", `${webhook(i)}/messages/@original`, payload, undefined, c.files)
+  }
   a.replied = true
   const res = await callback<{ resource?: { message?: APIMessage } } | undefined>(
     client,
@@ -153,11 +179,19 @@ async function execute(client: DefeatClient, program: Program, i: Interaction, c
   const data: DiscordData = { client, container: new Container(), interaction: i, event: i, args: [], command }
   try {
     const output = await client.runScript(program, data as unknown as Record<string, unknown>)
-    if (output === null) return
-    data.container.content = output
-    await respond(client, i, data.container)
+    if (output !== null) {
+      data.container.content = output
+      await respond(client, i, data.container)
+    }
   } catch (e) {
     client.report(e)
+  } finally {
+    // $defer with nothing sent after it would show "thinking…" until the token expires (15 minutes)
+    await serial(i, async () => {
+      if (ack(i).thinking)
+        await client.rest.request("DELETE", `${webhook(i)}/messages/@original`).catch(() => undefined)
+      ack(i).thinking = false
+    })
   }
 }
 

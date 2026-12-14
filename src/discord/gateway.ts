@@ -26,6 +26,11 @@ export class Gateway {
   private acked = true
   private sentAt = 0
   private destroyed = false
+  /** Connections in a row that ended before READY or RESUMED, for the reconnect backoff. */
+  private failures = 0
+  private helloTimer?: ReturnType<typeof setTimeout>
+  /** Milliseconds to wait for Hello before the connection counts as dead. */
+  static helloTimeout = 20_000
 
   get shardId(): number {
     return this.options.shard?.[0] ?? 0
@@ -49,14 +54,39 @@ export class Gateway {
     this.ws = ws
     this.options.onLifecycle?.("debug", `Connecting to ${url.host}${resume ? " (resume)" : ""}`)
     ws.onerror = () => this.options.onLifecycle?.("shardError", { shardId: this.shardId, error: "WebSocket error" })
-    ws.onmessage = (e) => this.onPayload(JSON.parse(String(e.data)) as GatewayReceivePayload, resume)
+    ws.onmessage = (e) => {
+      if (this.ws !== ws) return
+      let payload: GatewayReceivePayload
+      try {
+        payload = JSON.parse(String(e.data)) as GatewayReceivePayload
+      } catch {
+        return this.options.onLifecycle?.("debug", "Ignored a gateway frame that is not JSON")
+      }
+      this.onPayload(payload, resume)
+    }
     ws.onclose = (e) => {
       if (this.ws === ws) this.onClose(e.code)
     }
+    // a socket that opens but never says Hello would otherwise hang this shard forever
+    clearTimeout(this.helloTimer)
+    this.helloTimer = setTimeout(() => {
+      if (this.ws !== ws) return
+      this.options.onLifecycle?.("debug", "No Hello from the gateway, reconnecting")
+      this.failures++
+      this.reconnect(resume, this.backoff())
+    }, Gateway.helloTimeout)
+  }
+
+  /** Delay before the next attempt: doubling with every failure in a row, with jitter, at most a minute. */
+  private backoff(): number {
+    const base = this.options.reconnectDelay ?? 1000
+    const n = Math.min(this.failures, 6)
+    return Math.min(60_000, base * 2 ** n) * (0.75 + Math.random() * 0.5)
   }
 
   destroy(): void {
     this.destroyed = true
+    clearTimeout(this.helloTimer)
     this.stopHeartbeat()
     this.ws?.close(1000)
   }
@@ -68,6 +98,7 @@ export class Gateway {
   private onPayload(payload: GatewayReceivePayload, resume: boolean): void {
     switch (payload.op) {
       case 10: {
+        clearTimeout(this.helloTimer)
         this.startHeartbeat(payload.d.heartbeat_interval)
         if (resume && this.sessionId) {
           this.send(6, { token: this.options.token, session_id: this.sessionId, seq: this.seq })
@@ -101,6 +132,7 @@ export class Gateway {
         return
       case 0:
         this.seq = payload.s
+        if (payload.t === "READY" || payload.t === "RESUMED") this.failures = 0
         if (payload.t === "READY") {
           this.sessionId = payload.d.session_id
           this.resumeUrl = payload.d.resume_gateway_url
@@ -157,6 +189,8 @@ export class Gateway {
       this.sessionId = undefined
       this.seq = null
     }
-    setTimeout(() => this.connect(!fresh), this.options.reconnectDelay ?? 1000)
+    const delay = this.backoff()
+    this.failures++
+    setTimeout(() => this.connect(!fresh), delay)
   }
 }

@@ -14,6 +14,12 @@ export class DiscordAPIError extends Error {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/** Sending these twice does what sending them once does, so a lost or failed attempt can be retried. */
+const IDEMPOTENT = new Set(["GET", "HEAD", "PUT", "DELETE", "OPTIONS"])
+const RETRIES = 2
+/** Server errors that say the request did not get through, worth another try for idempotent requests. */
+const TRANSIENT = new Set([500, 502, 503, 504])
+
 export const routeKey = (method: string, path: string) =>
   `${method} ${path.replace(/(?<!\/(?:channels|guilds|webhooks))\/\d{16,20}/g, "/:id")}`
 
@@ -26,9 +32,22 @@ export class Rest {
   /** Checked before every request is queued; a rejection is the request's error (the sandbox uses it). */
   guard?: (method: string, path: string) => void | Promise<void>
 
+  /** Milliseconds one attempt may take before it counts as failed. */
+  timeout = 15_000
+
   constructor(token: string, api = "https://discord.com/api/v10") {
     this.token = token
     this.api = api
+  }
+
+  /** Remembers when a bucket opens again, dropping buckets that already have once the map grows. */
+  private block(key: string, until: number): void {
+    this.buckets.set(key, until)
+    // keys of one-off routes (interaction and webhook tokens) would otherwise stay forever
+    if (this.buckets.size > 1000) {
+      const now = Date.now()
+      for (const [k, t] of this.buckets) if (t <= now) this.buckets.delete(k)
+    }
   }
 
   request<T>(
@@ -94,21 +113,34 @@ export class Rest {
       })
       payload = form
     }
-    const res = await fetch(this.api + path, {
-      method,
-      headers: {
-        Authorization: `Bot ${this.token}`,
-        "User-Agent": "DiscordBot (https://github.com/bydefeat/DefeatScript, 0.0.0)",
-        ...(typeof payload === "string" ? { "Content-Type": "application/json" } : {}),
-        ...headers,
-      },
-      body: payload,
-    })
+    const retry = async (why: string): Promise<T> => {
+      if (!IDEMPOTENT.has(method) || attempt >= RETRIES) throw new DiscordAPIError(0, why)
+      await sleep(250 * 2 ** attempt + Math.random() * 250)
+      return this.send(key, method, path, body, headers, files, attempt + 1)
+    }
+    let res: Response
+    try {
+      res = await fetch(this.api + path, {
+        method,
+        headers: {
+          Authorization: `Bot ${this.token}`,
+          "User-Agent": "DiscordBot (https://github.com/bydefeat/DefeatScript, 0.0.0)",
+          ...(typeof payload === "string" ? { "Content-Type": "application/json" } : {}),
+          ...headers,
+        },
+        body: payload,
+        // a stalled connection would otherwise hold up every later request on this route
+        signal: AbortSignal.timeout(this.timeout),
+      })
+    } catch (e) {
+      const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")
+      return retry(timedOut ? `request timed out after ${this.timeout} ms` : `network error: ${String(e)}`)
+    }
 
     const remaining = res.headers.get("x-ratelimit-remaining")
     const resetAfter = res.headers.get("x-ratelimit-reset-after")
     if (remaining !== null && resetAfter !== null && Number(remaining) <= 0)
-      this.buckets.set(key, Date.now() + Number(resetAfter) * 1000)
+      this.block(key, Date.now() + Number(resetAfter) * 1000)
 
     if (res.status === 429) {
       const data = (await res.json().catch(() => ({}))) as { retry_after?: number; global?: boolean }
@@ -117,6 +149,11 @@ export class Rest {
       if (attempt >= 3) throw new DiscordAPIError(429, "Too many requests")
       await sleep(ms)
       return this.send(key, method, path, body, headers, files, attempt + 1)
+    }
+
+    if (TRANSIENT.has(res.status) && IDEMPOTENT.has(method) && attempt < RETRIES) {
+      await res.body?.cancel().catch(() => {})
+      return retry(`${res.status}`)
     }
 
     if (!res.ok) {

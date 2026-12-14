@@ -10,6 +10,41 @@ export class Cache {
   readonly users = new Map<string, APIUser>()
   private readonly loading = new Set<string>()
   private readonly unavailable = new Set<string>()
+  /** Presences per guild by user ID; offline members are dropped, guild.presences reads from here. */
+  private readonly presences = new Map<string, Map<string, unknown>>()
+  /** Channels cached because they were fetched (DMs, channels of uncached guilds), oldest first. */
+  private readonly fetched = new Set<string>()
+  /** How many fetched channels are kept; channels of cached guilds are kept as long as their guild. */
+  static fetchedChannels = 5000
+
+  /** Caches a channel that was fetched rather than received with its guild, within fetchedChannels. */
+  rememberChannel(channel: APIChannel & { guild_id?: string }): void {
+    this.channels.set(channel.id, channel)
+    if (channel.guild_id && this.guilds.has(channel.guild_id)) return
+    this.fetched.delete(channel.id)
+    this.fetched.add(channel.id)
+    for (const id of this.fetched) {
+      if (this.fetched.size <= Cache.fetchedChannels) break
+      this.fetched.delete(id)
+      const c = this.channels.get(id)
+      if (!c?.guild_id || !this.guilds.has(c.guild_id)) this.channels.delete(id)
+    }
+  }
+
+  /** guild.presences as an array view of the presence map, so updates are O(1) and readers are unchanged. */
+  private presenceMap(guildId: string, initial?: Record<string, unknown>[]): Map<string, unknown> | undefined {
+    const guild = this.guilds.get(guildId)
+    if (!guild) return undefined
+    let map = this.presences.get(guildId)
+    if (!map || initial) {
+      map = new Map()
+      for (const p of initial ?? []) if (p.status !== "offline") map.set((p.user as Id).id, p)
+      this.presences.set(guildId, map)
+    }
+    const view = map
+    Object.defineProperty(guild, "presences", { get: () => [...view.values()], enumerable: true, configurable: true })
+    return map
+  }
 
   previous(event: string, data: unknown): unknown {
     const d = data as Record<string, unknown> & Id
@@ -87,6 +122,12 @@ export class Cache {
       case "GUILD_UPDATE": {
         const guild = { ...this.guilds.get(d.id), ...(d as unknown as CachedGuild) }
         this.guilds.set(d.id, guild)
+        this.presenceMap(
+          d.id,
+          (d.presences as Record<string, unknown>[] | undefined) ??
+            (guild as { presences?: Record<string, unknown>[] }).presences ??
+            [],
+        )
         for (const c of (d.channels as APIChannel[] | undefined) ?? [])
           this.channels.set(c.id, { ...c, guild_id: d.id })
         for (const t of (d.threads as APIChannel[] | undefined) ?? []) this.channels.set(t.id, { ...t, guild_id: d.id })
@@ -95,6 +136,7 @@ export class Cache {
       case "GUILD_DELETE":
         if (d.unavailable) return
         this.guilds.delete(d.id)
+        this.presences.delete(d.id)
         for (const [id, c] of this.channels) if (c.guild_id === d.id) this.channels.delete(id)
         return
       case "CHANNEL_CREATE":
@@ -136,17 +178,26 @@ export class Cache {
       case "USER_UPDATE":
         this.users.set(d.id, d as unknown as APIUser)
         return
-      case "PRESENCE_UPDATE":
+      case "PRESENCE_UPDATE": {
+        const map = this.presenceMap(d.guild_id as string)
+        const id = (d.user as Id | undefined)?.id
+        if (!map || !id) return
+        if (d.status === "offline") map.delete(id)
+        else map.set(id, d)
+        return
+      }
+      case "THREAD_LIST_SYNC":
+        for (const t of (d.threads as APIChannel[] | undefined) ?? [])
+          this.channels.set(t.id, { ...t, guild_id: d.guild_id as string })
+        return
       case "VOICE_STATE_UPDATE": {
         const guild = this.guilds.get(d.guild_id as string) as unknown as
           | Record<string, Record<string, unknown>[] | undefined>
           | undefined
         if (!guild) return
-        const presence = event === "PRESENCE_UPDATE"
-        const key = presence ? "presences" : "voice_states"
-        const id = presence ? (d.user as Id).id : (d.user_id as string)
-        const rest = (guild[key] ?? []).filter((x) => (presence ? (x.user as Id).id : x.user_id) !== id)
-        guild[key] = presence || d.channel_id ? [...rest, d] : rest
+        const id = d.user_id as string
+        const rest = (guild.voice_states ?? []).filter((x) => x.user_id !== id)
+        guild.voice_states = d.channel_id ? [...rest, d] : rest
         return
       }
       case "GUILD_EMOJIS_UPDATE":

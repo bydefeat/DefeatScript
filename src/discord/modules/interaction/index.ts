@@ -14,6 +14,7 @@ import {
   type Option,
   repliable,
   send,
+  serial,
   waitEvent,
   webhook,
 } from "@/discord/interactions"
@@ -203,8 +204,11 @@ export default defineModule({
         const i = interactionOf(ctx)
         if (!i || !repliable(i)) return
         const ephemeral = discord(ctx).container.flags & 64
-        await callback(discord(ctx).client, i, 5, ephemeral ? { flags: 64 } : undefined)
-        ack(i).deferred = true
+        await serial(i, async () => {
+          if (ack(i).replied || ack(i).deferred) return
+          await callback(discord(ctx).client, i, 5, ephemeral ? { flags: 64 } : undefined)
+          Object.assign(ack(i), { deferred: true, thinking: true })
+        })
       },
     }),
     defineFunction({
@@ -212,8 +216,11 @@ export default defineModule({
       run: async (ctx) => {
         const i = interactionOf(ctx)
         if (!i || (i.type !== 3 && i.type !== 5)) return
-        await callback(discord(ctx).client, i, 6)
-        ack(i).deferred = true
+        await serial(i, async () => {
+          if (ack(i).replied || ack(i).deferred) return
+          await callback(discord(ctx).client, i, 6)
+          ack(i).deferred = true
+        })
       },
     }),
     defineFunction({
@@ -255,9 +262,12 @@ export default defineModule({
       run: async (ctx) => {
         const i = interactionOf(ctx)
         if (!i || !repliable(i)) return
-        await discord(ctx)
-          .client.rest.request("DELETE", `${webhook(i)}/messages/@original`)
-          .catch(() => {})
+        await serial(i, async () => {
+          ack(i).thinking = false
+          await discord(ctx)
+            .client.rest.request("DELETE", `${webhook(i)}/messages/@original`)
+            .catch(() => {})
+        })
       },
     }),
     reply("$interactionFollowUp", "followUp", true),
