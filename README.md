@@ -1,1 +1,283 @@
-# DefeatScript
+# @bydefeat/defeatscript
+
+A small, fast scripting language for Discord bots. You write the bot's behaviour as text with `$functions`, and DefeatScript compiles it once and runs it against Discord's API.
+
+```
+$title[Profile]$description[Hello <@$authorID>]$color[#5865F2]$addField[Coins;$getUserVar[coins;;0];true]
+```
+
+- **Compiled, checked ahead of time.** Every command is parsed and type-checked when the bot starts, so unknown functions, wrong argument counts and bad enum values fail with a line and column before the bot goes online. `defeat check` runs the same check in CI.
+- **Over 1100 functions** for messages, embeds, components, slash commands, members, roles, channels, threads, polls, voice, webhooks, automod, audit logs, HTTP, JSON, arrays, math, time and more. It also covers 86 gateway events.
+- **No discord.js.** It ships its own gateway client (sharding, resume, reconnect backoff), REST client (per-route rate limits, timeouts, retries of idempotent requests) and cache. Its only dependency is `discord-api-types`.
+- **Safe by default:**
+  - Steps, nesting depth and run time are limited.
+  - Functions that touch the host are refused unless you enable them.
+  - Private and local network addresses are refused.
+  - Regexes that can freeze the process are refused.
+- **Sandbox mode.** It confines each script to the guild it runs for, for bots that run code written by the servers they are in.
+- **Runs on Bun, Node 22.13+ and Deno 2.**
+
+## Install
+
+```sh
+bun add @bydefeat/defeatscript
+```
+
+or `npm install @bydefeat/defeatscript`.
+
+## Quick start
+
+```ts
+import { DefeatClient } from "@bydefeat/defeatscript"
+
+const client = new DefeatClient({
+  token: process.env.DISCORD_TOKEN!,
+  prefixes: ["!"],
+  commands: [
+    { name: "ping", code: "Pong! $ping ms" },
+    { name: "say", aliases: ["echo"], code: "$onlyIf[$argCount > 0;Usage: !say <text>]$message" },
+    { type: "guildMemberAdd", code: "$useChannel[123456789012345678]Welcome $event.user.username!" },
+  ],
+})
+
+await client.login()
+```
+
+What a command's code produces is sent as the reply. That includes its text and any embed, component or file the code adds. A command that produces nothing sends nothing.
+
+`commands` can also be a folder. Each `.ds` file there is one command named after the file. Each `.js`/`.ts` file default-exports a command or an array of them:
+
+```ts
+// commands/basic.ts
+import type { Command } from "@bydefeat/defeatscript"
+
+export default [
+  { name: "ping", code: "Pong! $ping ms" },
+  { name: "info", code: "$reply$title[$username]$description[You sent $argCount argument(s)]$timestamp" },
+] satisfies Command[]
+```
+
+A command has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The prefix command name. |
+| `aliases` | Other names for the same command. |
+| `code` | The script. |
+| `type` | An event name instead of a prefix command, such as `messageCreate` (the default), `guildMemberAdd`, `interactionCreate` or `ready`. The client asks Discord only for the intents its commands need. |
+| `allowBots` | Let messages from bots run this command. |
+| `guildOnly` | Ignore the command in DMs. |
+| `respondOnEdit` | Run the command again when its message is edited. |
+
+## The language
+
+| Syntax | Meaning |
+| --- | --- |
+| `text $fn[a;b] text` | Text is output as is. A call is replaced by its result. |
+| `$fn` | A call without arguments. Brackets are optional when every argument is. |
+| `$jsonParse[...].user.name` | Reads a property of the result. |
+| `$!fn[...]` | Runs the call but outputs nothing. |
+| `$#fn[...]` | If the call fails, stops the command quietly instead of reporting the error. |
+| `\;` `\]` `\[` `\$` `\\` | Escapes. The escaped character is plain text. |
+
+```
+$let[name;Alice]Hi $get[name]                     → Hi Alice
+$if[$get[n] == 3 && 2 > 1;three;other]           → other
+$if["a b" == "a b";same;different]               → same
+$math[2 * (3 + 4)]                               → 14
+$loop[3;$get[i] ;i]                              → 3 2 1
+$try[$jsonParse[nope];failed: $get[err];err]     → failed: Invalid JSON
+```
+
+- **Conditions** (`$if`, `$onlyIf`, `$while`, `$arrayFilter`, ...) support:
+  - Comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=`.
+  - Combinators: `&&`, `||` and `!`.
+  - Parentheses.
+  - Quoted operands with spaces, such as `"a b"`.
+- **Control flow:**
+  - `$loop` and `$while` repeat code.
+  - `$break`, `$continue`, `$return` and `$stop` leave loops and commands.
+  - `$try` catches errors.
+  - `$async` runs code in the background.
+  - `$wait[5s]` pauses the run.
+  - `$setTimeout` and `$setInterval` schedule code.
+- **Variables:**
+  - `$let`/`$get` hold values for the current run.
+  - `$setUserVar`, `$setGuildVar` and `$setGlobalVar` store them in the client's store.
+  - In a DM, guild variables belong to that DM channel.
+- **Failures you can inspect.** Functions that answer `false` or nothing when Discord refuses (`$ban`, `$kick`, `$memberAddRoles`, ...) record why. `$lastError` returns that reason in the same run, and `$lastError[status]` returns its HTTP status:
+
+```
+$if[$ban[$guildID;$mentioned[1];spam] == false;Could not ban: $lastError;Banned]
+```
+
+- **Limits are checked before sending.** A message whose content, embeds, fields, buttons or select menus break one of Discord's limits fails with an error that names the part and the limit. You get that instead of a bare HTTP 400.
+
+`$useChannel[id]` changes where the reply and `$send`/`$sendMessage` go. `$channelID` and every function that reads the event's channel still use the channel the event happened in.
+
+## Slash commands
+
+Set `applicationCommands` to a folder.
+
+- Each file default-exports `{ data, code, type? }`, where `data` is the command as Discord's API describes it.
+- Folders become subcommand groups, with an optional `config.json` for the group's description.
+- Commands are registered globally when the bot starts. A command with `type: "guild"` is left out of that list. `$registerGuildApplicationCommands[guild?]` registers the guild ones in one guild. `type: "all"` puts a command in both lists.
+
+```ts
+// slash/add.ts
+export default {
+  data: { name: "add", description: "Adds one", options: [{ name: "n", description: "A number", type: 4 }] },
+  code: "$math[$option[n] + 1]",
+}
+```
+
+Buttons, select menus and modals run commands with `type: "interactionCreate"`. Their `name` is matched against the component's custom ID:
+
+```ts
+{ name: "hello", code: "$addActionRow$addButton[greet;Say hi;Primary]Click it" },
+{ type: "interactionCreate", name: "greet", code: "Hi <@$authorID>!$ephemeral" },
+```
+
+Responses to one interaction run one after another, so two handlers never both send the first response. A command that calls `$defer` and sends nothing afterwards has its "thinking…" message removed.
+
+## Custom functions
+
+```ts
+import { arg, DefeatClient, defineFunction } from "@bydefeat/defeatscript"
+
+const shout = defineFunction({
+  name: "$shout",
+  description: "Upper-cases text and adds exclamation marks",
+  args: [arg.string(), arg.number().optional()],
+  run: (_ctx, text, times) => text.toUpperCase() + "!".repeat(times ?? 1),
+})
+
+new DefeatClient({ token, functions: [shout], commands: [{ name: "hi", code: "$shout[hello;3]" }] })
+// !hi → HELLO!!!
+```
+
+- **Argument types:**
+  - `string`, `number`, `bool` and `any`.
+  - `enum([...])`.
+  - `array`.
+  - `lazy`: code the function runs when it wants, like the branches of `$if`.
+  - `expr`: a condition.
+- **Modifiers:** `.optional()` and `.rest()`.
+- **Checked at compile time:** arguments are checked against these types, so a `number` argument given `abc` is an error before the bot starts.
+- **Tier:** `tier: "unsafe"` marks a function that touches the host, and `tier: "admin"` one that acts on the whole bot.
+
+## Extensions
+
+```ts
+import { defeatDB } from "@bydefeat/defeatdb"
+import { defeatCanvas } from "@bydefeat/canvas"
+
+new DefeatClient({ token, extensions: [defeatDB({ path: "bot.sqlite" }), defeatCanvas()] })
+```
+
+The official extensions are:
+
+- [DefeatDB](https://github.com/bydefeat/DefeatDB): SQLite, PostgreSQL, MySQL or MongoDB variables, leaderboards and cooldowns.
+- [DefeatCanvas](https://github.com/bydefeat/DefeatCanvas): images, rank and welcome cards, GIFs.
+
+The [language server](https://github.com/bydefeat/DefeatLSP) checks and completes their functions too.
+
+An extension is `{ name, functions?, events?, store?, setup? }`; build one with `defineExtension`.
+
+## Storage
+
+Variables, cooldowns and scheduled tasks live in the client's `store`. The default `memoryStore()` forgets everything on restart. `sqliteStore()` uses `bun:sqlite` on Bun and `node:sqlite` elsewhere. It runs in WAL mode, waits for locks, and sweeps expired keys periodically:
+
+```ts
+import { DefeatClient, sqliteStore } from "@bydefeat/defeatscript"
+
+new DefeatClient({ token, store: await sqliteStore("bot.sqlite") })
+```
+
+Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can be a store. Its methods may return Promises.
+
+## Options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `token` | required | The bot token. |
+| `prefixes` | none | Prefixes of prefix commands; the longest match wins. Entries may be scripts, such as `$getGuildVar[prefix]`. |
+| `prefixCaseInsensitive` | `false` | Match prefixes regardless of case. |
+| `commands` | none | An array of commands or a folder. |
+| `applicationCommands` | none | Folder of slash commands. |
+| `functions` | none | Custom functions or modules. |
+| `extensions` | none | Extensions. |
+| `store` | `memoryStore()` | Where variables and cooldowns are kept. |
+| `allowUnsafe` | `false` | Allow `unsafe` functions: files, processes, `$exec`, `$eval` of JavaScript. |
+| `allowPrivateNetwork` | `false` | Let scripts reach localhost, LAN and link-local addresses with `$httpRequest`, `$ws`, image and audio URLs. Off by default, because a script could otherwise read cloud metadata or the host's own services. |
+| `sandbox` | `false` | Confine every script to the guild it runs for, see below. |
+| `timeout` | none | Milliseconds one script run may take. Timers and `$async` code get the same budget for each of their runs. |
+| `restrictions` | none | `{ userIDs?, guildIDs? }`: only these users or guilds can use the bot. |
+| `allowBots` | `false` | Let messages from bots run commands. |
+| `respondOnEdit` | none | Milliseconds after a message is sent during which editing it runs its command again. |
+| `trackInvites` | `false` | Track invite uses for the invite functions. |
+| `shards` | Discord's recommendation | Number of shards. |
+| `intents` | from the commands | Gateway intents. By default, the ones the command types need. |
+| `onError` | log | Receives errors of commands, events and detached code. |
+
+## Security
+
+- **Tiers.**
+  - `safe` functions are always allowed.
+  - `unsafe` functions need `allowUnsafe`. They are refused when the script is compiled, not when it runs.
+  - `$eval` compiles its text without unsafe functions even when `allowUnsafe` is on, because that text is usually user input.
+- **Limits.**
+  - A run stops after 100 000 steps.
+  - Calls nest at most 200 levels deep.
+  - `timeout` bounds its time.
+  - One call cannot build strings over 10 million characters or arrays over 1 million items.
+- **Network.**
+  - Every URL a script fetches is checked after DNS resolution, and checked again on every redirect.
+  - Private, loopback and link-local addresses are refused unless `allowPrivateNetwork` is set.
+  - Response bodies are capped at 25 MiB.
+- **Regex.** `$replaceRegex` refuses patterns with nested unbounded quantifiers such as `(a+)+`. Such patterns can take exponential time and freeze the process.
+- **Sandbox.** With `sandbox: true` each guild's scripts act as if the bot were only in that guild:
+  - Discord requests and gateway commands must target that guild.
+  - Guild arguments that name another guild are refused.
+  - Stored variables are kept per guild, and DefeatDB data is too.
+  - Admin functions (the bot's profile and status, global commands, `$botDestroy`, ...) and unsafe functions are refused at compile time.
+
+## Command line
+
+```sh
+defeat check [dir|files...] [--unsafe] [--json]   # compile every command and report errors with line:column
+defeat migrate <dir|files...> [--write]           # fix function name case and old condition syntax, preview without --write
+defeat docs [--out file]                          # every function, event and enum as JSON
+```
+
+## Without Discord
+
+The language works on its own:
+
+```ts
+import { compile, Registry, run, stdlib } from "@bydefeat/defeatscript/core"
+
+const registry = new Registry(...stdlib)
+await run(compile("Hello $toUpperCase[world]!", registry)) // "Hello WORLD!"
+```
+
+`run` accepts the following options:
+
+- `data`, available to functions as `ctx.data`.
+- `maxSteps` and `maxDepth`.
+- `timeout`, or a `signal` to cancel the run.
+- `net`, the network policy.
+
+## Development
+
+```sh
+bun install
+bun test
+bun run typecheck
+bun run lint
+bun run build && bun run smoke   # the built package on Node
+```
+
+## License
+
+See [LICENSE](LICENSE).
