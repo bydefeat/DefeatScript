@@ -1,10 +1,27 @@
-# @bydefeat/defeatscript
+<p align="center">
+  <img src=".github/icon.svg" alt="DefeatScript" width="128" height="128">
+</p>
 
-A small, fast scripting language for Discord bots. You write the bot's behaviour as text with `$functions`, and DefeatScript compiles it once and runs it against Discord's API.
+<h1 align="center">@bydefeat/defeatscript</h1>
 
-```
+<p align="center">
+  A small, fast scripting language for Discord bots. You write the bot's behaviour as text with <code>$functions</code>, and DefeatScript compiles it once and runs it against Discord's API.
+</p>
+
+<p align="center">
+  <a href="https://docs.defeat.vn/defeatscript">Documentation</a> ·
+  <a href="https://www.npmjs.com/package/@bydefeat/defeatscript">npm</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+```nginx
 $title[Profile]$description[Hello <@$authorID>]$color[#5865F2]$addField[Coins;$getUserVar[coins;;0];true]
 ```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/example-dark.svg">
+  <img src=".github/example-light.svg" alt="The reply in Discord: an embed titled Profile that says Hello to the author and shows their coins">
+</picture>
 
 - **Compiled, checked ahead of time.** Every command is parsed and type-checked when the bot starts, so unknown functions, wrong argument counts and bad enum values fail with a line and column before the bot goes online. `defeat check` runs the same check in CI.
 - **Over 1100 functions** for messages, embeds, components, slash commands, members, roles, channels, threads, polls, voice, webhooks, automod, audit logs, HTTP, JSON, arrays, math, time and more. It also covers 86 gateway events.
@@ -84,7 +101,7 @@ A command has these fields:
 | `$#fn[...]` | If the call fails, stops the command quietly instead of reporting the error. |
 | `\;` `\]` `\[` `\$` `\\` | Escapes. The escaped character is plain text. |
 
-```
+```nginx
 $let[name;Alice]Hi $get[name]                     → Hi Alice
 $if[$get[n] == 3 && 2 > 1;three;other]           → other
 $if["a b" == "a b";same;different]               → same
@@ -111,7 +128,7 @@ $try[$jsonParse[nope];failed: $get[err];err]     → failed: Invalid JSON
   - In a DM, guild variables belong to that DM channel.
 - **Failures you can inspect.** Functions that answer `false` or nothing when Discord refuses (`$ban`, `$kick`, `$memberAddRoles`, ...) record why. `$lastError` returns that reason in the same run, and `$lastError[status]` returns its HTTP status:
 
-```
+```nginx
 $if[$ban[$guildID;$mentioned[0];spam] == false;Could not ban: $lastError;Banned]
 ```
 
@@ -148,7 +165,7 @@ Responses to one interaction run one after another, so two handlers never both s
 
 A collector runs code for every matching event, for a while, without a command of its own:
 
-```
+```nginx
 $createComponentCollector[messageID;filter?;code;time;max?;end?]
 $createMessageCollector[channelID;filter?;code;time;max?;end?]
 ```
@@ -161,14 +178,14 @@ $createMessageCollector[channelID;filter?;code;time;max?;end?]
 - A message collector never collects the bot's own messages, so what its code sends cannot feed it.
 - Under `sandbox` a collector sees only its own guild's (or DM's) events, and its code runs as that guild. Each client, and under sandbox each guild, runs at most 100 collectors and paginators at once; `destroy()` stops them all without their end code.
 
-```
+```nginx
 $addActionRow$addButton[vote;Vote;Primary]Votes open for one minute
 $let[id;$createComponentCollector[$messageID;;$interactionReply[Counted!]$ephemeral;1m;;Votes: $collectedCount]]
 ```
 
 `$paginate[time;page1;page2;...]` sends the first page with ⏮ ◀ `1/n` ▶ ⏭ buttons and turns pages on click for `time`. Each page is code, so a page can set embeds, fields and components of its own:
 
-```
+```nginx
 $paginate[5m;
   $title[Rules 1/2]$description[Be kind];
   $title[Rules 2/2]$description[No spam]
