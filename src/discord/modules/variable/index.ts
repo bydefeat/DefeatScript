@@ -7,7 +7,6 @@ const ownerId = (ctx: Ctx, scope: Scope, id: string | undefined, fn: string) => 
   if (scope === "Global") return "global"
   if (scope === "User") return contextUser(ctx, fn, id)
   if (!id) {
-    // a DM has no guild: guild variables there belong to that one DM channel, not to every DM at once
     const { message, event } = discord(ctx)
     const source = (message ?? event) as
       | { guild_id?: string; channel_id?: string; guild?: { id?: string }; channel?: { id?: string } }

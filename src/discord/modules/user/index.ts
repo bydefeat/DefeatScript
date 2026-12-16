@@ -48,7 +48,6 @@ export default defineModule({
         if (content) container.content = content
         const payload = container.payload()
         if (!payload) return undefined
-        // a reply to a guild message makes no sense in a DM; everything built so far goes with the DM
         const { message_reference: _, ...body } = payload
         const files = container.files
         resetContainer(ctx)

@@ -11,7 +11,6 @@ const stat = (name: string, pick: (s: Stats) => number) =>
 const is = (name: string, check: (s: Stats) => boolean, lstat = false) =>
   defineFunction({
     name,
-    // even probing paths tells a script about the host's filesystem, like reading it does
     tier: "unsafe",
     args: [arg.string()],
     run: (_ctx, p) => (lstat ? fs.lstat(p) : fs.stat(p)).then(check, () => false),
@@ -76,7 +75,6 @@ export default defineModule({
     defineFunction({ name: "$pathJoin", args: [arg.string().rest()], run: (_ctx, paths) => path.join(...paths) }),
     defineFunction({
       name: "$pathResolve",
-      // a relative path resolves against the bot's working directory, which is the host's to know
       tier: "unsafe",
       args: [arg.string().rest()],
       run: (_ctx, paths) => path.resolve(...paths),

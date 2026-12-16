@@ -79,15 +79,12 @@ const builds = new WeakMap<Container, Build>()
 interface Ack {
   replied?: boolean
   deferred?: boolean
-  /** deferred with "thinking…" ($defer) and not yet replaced by a response */
   thinking?: boolean
-  /** responses to one interaction run one after another, so a second handler never races the first */
   queue?: Promise<unknown>
 }
 
 const acks = new WeakMap<Interaction, Ack>()
 
-/** Runs fn after every earlier response to the same interaction has settled. */
 export const serial = <T>(i: Interaction, fn: () => Promise<T>): Promise<T> => {
   const a = ack(i)
   const run = (a.queue ?? Promise.resolve()).then(fn, fn)
@@ -140,8 +137,6 @@ async function respondNow(client: DefeatClient, i: Interaction, c: Container): P
     if (b.choices.length) await callback(client, i, 8, { choices: b.choices })
     return
   }
-  // a modal must be the first answer: after $defer or a reply Discord refuses it, and the message
-  // the script built would be lost with it
   if (b.modal && !a.replied && !a.deferred && canModal(i)) {
     a.replied = true
     await callback(client, i, 9, b.modal)
@@ -149,9 +144,7 @@ async function respondNow(client: DefeatClient, i: Interaction, c: Container): P
   }
   const payload = c.payload()
   if (!payload || !repliable(i)) return
-  // a follow-up needs an answer before it: as the first answer it is the reply itself
   if (b.followUp && (a.deferred || a.replied)) {
-    // the first follow-up after $defer replaces the "thinking…" message
     a.thinking = false
     return client.rest.request("POST", webhook(i), payload, undefined, c.files)
   }
@@ -163,7 +156,6 @@ async function respondNow(client: DefeatClient, i: Interaction, c: Container): P
   const res = await callback<{ resource?: { message?: APIMessage } } | undefined>(
     client,
     i,
-    // only a component's message can be updated (a modal's, when a component opened it): otherwise a reply
     b.update && (i.type === 3 || (i.type === 5 && i.message)) ? 7 : 4,
     payload,
     c,
@@ -178,7 +170,6 @@ export async function send(ctx: Ctx): Promise<APIMessage | undefined> {
   const container = data.container
   data.container = new Container()
   if (!i) return
-  // a reply over Discord's limits or refused by Discord is nothing sent, and $lastError says why
   return respond(data.client, i, container).catch(failed(undefined))
 }
 
@@ -193,12 +184,9 @@ async function execute(client: DefeatClient, program: Program, i: Interaction, c
   } catch (e) {
     client.report(e)
   }
-  // a $defer whose script ends without a reply stays "thinking…": $async code, timers and $schedule
-  // may still answer it within the token's 15 minutes, so it is not deleted here
 }
 
 type Waiter = (event: string, data: unknown) => void
-/** Each client's own waits: one bot's events never answer another bot's $await* */
 const allWaiters = new WeakMap<DefeatClient, Set<Waiter>>()
 const waitersOf = (client: DefeatClient): Set<Waiter> => {
   let set = allWaiters.get(client)
@@ -211,7 +199,6 @@ const waitersOf = (client: DefeatClient): Set<Waiter> => {
 
 const STOP = "\u0000stop"
 
-/** Ends every wait of a client (destroy): each resolves with nothing, as if it had timed out. */
 export function stopWaiting(client: DefeatClient): void {
   for (const w of [...waitersOf(client)]) w(STOP, undefined)
 }
@@ -221,12 +208,6 @@ export function notify(client: DefeatClient, event: string, data: unknown): void
   if (waiters) for (const w of [...waiters]) w(event, data)
 }
 
-/**
- * Calls fn with every `event` of this client until the returned function is called, or the client is
- * destroyed (fn then gets nothing: `undefined`, once). Events arrive in the gateway's context, so fn runs
- * as the script that listens, and under sandbox only ever sees events of that script's own guild (or its
- * own DM). One event is handled at a time, in order.
- */
 export function listen<T>(
   client: DefeatClient,
   event: string,
@@ -248,7 +229,6 @@ export function listen<T>(
     if (e !== event) return
     const where = d as { guild_id?: string; channel_id?: string } | null
     if (tenant && (where?.guild_id ?? undefined) !== tenant.guild) return
-    // a DM tenant sees its own DM only; one without a channel (owner events) sees no DM at all
     if (tenant && !tenant.guild && (where?.channel_id ?? undefined) !== tenant.dm) return
     queue = queue.then(() => (waiters.has(waiter) ? run(d as T) : undefined)).catch(() => {})
   }
@@ -272,7 +252,6 @@ export function waitEvent<T>(
       if (d === undefined) return done()
       if (await test(d)) done(d)
     })
-    // timers overflow past 2^31-1 ms (about 24.8 days) and would fire at once
     const timer = setTimeout(done, Math.max(0, Math.min(ms, 2 ** 31 - 1)))
   })
 }

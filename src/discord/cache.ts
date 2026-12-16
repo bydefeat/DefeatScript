@@ -5,10 +5,6 @@ import { currentTenant, type Tenant } from "@/discord/sandbox"
 type Id = { id: string }
 type CachedGuild = APIGuild & { channels?: APIChannel[]; member_count?: number }
 
-/**
- * A map as one sandbox tenant sees it: only its own entries are read, listed, counted or deleted.
- * Writes go through, so channels a script fetched or created are cached for everyone.
- */
 class TenantView<V> implements Map<string, V> {
   private readonly all: Map<string, V>
   private readonly tenant: Tenant
@@ -64,19 +60,16 @@ class TenantView<V> implements Map<string, V> {
 }
 
 export class Cache {
-  /** Every cached guild and channel, for the framework itself; scripts read them through guilds and channels. */
   readonly raw = {
     guilds: new Map<string, CachedGuild>(),
     channels: new Map<string, APIChannel & { guild_id?: string }>(),
   }
 
-  /** Cached guilds; under sandbox, only the running script's own guild. */
   get guilds(): Map<string, CachedGuild> {
     const tenant = currentTenant()
     return tenant ? new TenantView(this.raw.guilds, tenant, (id, _, t) => id === t.guild) : this.raw.guilds
   }
 
-  /** Cached channels; under sandbox, only the running script's own guild's (its DMs, in a DM). */
   get channels(): Map<string, APIChannel & { guild_id?: string }> {
     const tenant = currentTenant()
     return tenant ? new TenantView(this.raw.channels, tenant, (_, c, t) => c.guild_id === t.guild) : this.raw.channels
@@ -85,16 +78,11 @@ export class Cache {
   readonly users = new Map<string, APIUser>()
   private readonly loading = new Set<string>()
   private readonly unavailable = new Set<string>()
-  /** Presences per guild by user ID; offline members are dropped, guild.presences reads from here. */
   private readonly presences = new Map<string, Map<string, unknown>>()
-  /** guild.presences arrays, dropped when their map changes */
   private readonly presenceLists = new WeakMap<Map<string, unknown>, unknown[]>()
-  /** Channels cached because they were fetched (DMs, channels of uncached guilds), oldest first. */
   private readonly fetched = new Set<string>()
-  /** How many fetched channels are kept; channels of cached guilds are kept as long as their guild. */
   static fetchedChannels = 5000
 
-  /** Caches a channel that was fetched rather than received with its guild, within fetchedChannels. */
   rememberChannel(channel: APIChannel & { guild_id?: string }): void {
     this.raw.channels.set(channel.id, channel)
     if (channel.guild_id && this.raw.guilds.has(channel.guild_id)) return
@@ -108,7 +96,6 @@ export class Cache {
     }
   }
 
-  /** guild.presences as an array view of the presence map, so updates are O(1) and readers are unchanged. */
   private presenceMap(guildId: string, initial?: Record<string, unknown>[]): Map<string, unknown> | undefined {
     const guild = this.raw.guilds.get(guildId)
     if (!guild) return undefined
@@ -119,7 +106,6 @@ export class Cache {
       this.presences.set(guildId, map)
     }
     const view = map
-    // the array is built once per change, not on every read of guild.presences
     Object.defineProperty(guild, "presences", {
       get: () => {
         let list = this.presenceLists.get(view)
@@ -135,7 +121,6 @@ export class Cache {
     return map
   }
 
-  /** The cached presence of one member, without a scan of the guild's presences; undefined when offline or unknown. */
   presence(guildId: string, userId: string): unknown {
     return this.presences.get(guildId)?.get(userId)
   }
@@ -170,7 +155,6 @@ export class Cache {
         for (const g of (d.guilds as Id[] | undefined) ?? []) this.loading.add(g.id)
         break
       case "GUILD_CREATE": {
-        // both sets are cleared, so neither can hold a guild that is long back
         const loading = this.loading.delete(d.id)
         const returning = this.unavailable.delete(d.id)
         if (returning) return { derived: [["guildAvailable", data, undefined]], suppress: true }
@@ -182,7 +166,6 @@ export class Cache {
           this.unavailable.add(d.id)
           return { derived: [["guildUnavailable", data, this.raw.guilds.get(d.id)]], suppress: true }
         }
-        // removed from the guild: a later join is a guildCreate, not a guild coming back
         this.loading.delete(d.id)
         this.unavailable.delete(d.id)
         break

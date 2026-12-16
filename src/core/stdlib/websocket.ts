@@ -17,20 +17,14 @@ const params = (event: Event): Value[] => {
   return []
 }
 
-/** Opens a socket to `host` once its address is allowed, registered with the run's resources. */
 const open = async (ctx: Ctx, host: string): Promise<string | undefined> => {
   const url = await checkUrl(host, ctx.env.net, ["ws:", "wss:"], ctx.limits.signal)
-  // a WebSocket resolves the host again itself: over plain ws: a host that answers with a public
-  // address for the check and a private one for the connection (DNS rebinding) would reach
-  // internal socket services. Over wss: such a host fails certificate validation, and an IP
-  // address was checked as it is.
   const bare = url.hostname.replace(/^\[|\]$/g, "")
   if (url.protocol === "ws:" && !ctx.env.net.allowPrivate && !isIP(bare))
     throw new DefeatError(`$ws: use wss:// for ${bare}, plain ws:// is only allowed to IP addresses`)
   if (ctx.cancelled) return undefined
   const ws = new WebSocket(url)
   ws.binaryType = "arraybuffer"
-  // the socket belongs to whoever owns the run: when they cancel it (destroy, stop), it closes too
   const cancel = ctx.env.cancel
   if (cancel) {
     const close = () => ws.close()
@@ -40,7 +34,6 @@ const open = async (ctx: Ctx, host: string): Promise<string | undefined> => {
   return ctx.resources.addSocket(ws)
 }
 
-/** $wsOn listeners added to each socket, under Resources.limits.listeners: a message runs them all */
 const listeners = new WeakMap<WebSocket, number>()
 
 export default defineModule({
@@ -53,8 +46,6 @@ export default defineModule({
         const resources = ctx.resources
         if (resources.sockets.size + resources.connecting >= Resources.limits.sockets)
           throw new DefeatError(`$ws: too many sockets open (limit ${Resources.limits.sockets}); close some first`)
-        // the place is taken now, before the address check waits: $ws calls running side by side
-        // ($async) would otherwise all pass the check above before any of them had added its socket
         resources.connecting++
         try {
           return await open(ctx, host)
@@ -72,8 +63,6 @@ export default defineModule({
       name: "$wsOn",
       args: [arg.string(), arg.string(), arg.lazy(), arg.string().rest()],
       run: (ctx, id, listener, callback, names) => {
-        // handlers run in the scope where they were added, each event's parameters in a frame of its
-        // own: two events that overlap do not share them, and neither overwrites the caller's
         const scope = ctx.scope
         const ws = ctx.resources.sockets.get(id)
         if (!ws) return

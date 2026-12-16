@@ -60,7 +60,6 @@ describe("network policy", () => {
   test("every redirect hop is checked, not only the first URL", async () => {
     const real = globalThis.fetch
     const asked: string[] = []
-    // a public address (no DNS needed) that redirects to the cloud metadata address
     globalThis.fetch = (async (url: URL | string) => {
       asked.push(String(url))
       return new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest" } })
@@ -132,7 +131,6 @@ describe("network policy", () => {
     expect(await res.text()).toBe("zipped")
     expect(asked).toEqual([`POST rebind.invalid:${server.port} hello text/plain;charset=utf-8`.toLowerCase()])
 
-    // the check's answer is the one used, however the name resolves later
     const real = resolver.lookup
     const env = { proxy: process.env.HTTP_PROXY, lower: process.env.http_proxy }
     delete process.env.HTTP_PROXY
@@ -143,8 +141,6 @@ describe("network policy", () => {
       return [{ address: "1.1.1.1", family: 4 }]
     }
     try {
-      // 1.1.1.1 is public but nothing listens on port 9 of it here: the connection must go there, not to the
-      // loopback server a second lookup could have pointed at
       const outcome = await guardedFetch(
         `http://rebind.invalid:${server.port}/`,
         {},
@@ -200,7 +196,6 @@ describe("network policy", () => {
     const id = String(scope.get("id"))
     expect(id).toMatch(/^ws_[0-9a-f]{16}$/)
     expect(resources.sockets.has(id)).toBe(true)
-    // another owner cannot reach it
     expect(await exec(`$wsState[${id}]`, { resources: new Resources() })).toBe("")
     resources.clearAll()
     expect(resources.sockets.size).toBe(0)

@@ -18,7 +18,6 @@ const edit = (ctx: Ctx, name: string, fn: (a: Value[]) => Value | undefined | vo
   if (!a) return
   const copy = [...a]
   const r = fn(copy)
-  // a variable is checked like a returned array: one too long is never stored, so it cannot keep growing
   ctx.scope.set(name, capped(`Array "${name}"`, copy))
   return r
 }
@@ -28,14 +27,12 @@ const output = (ctx: Ctx, other: string | undefined, a: Value[]) => {
   ctx.scope.set(other, capped(`Array "${other}"`, a))
 }
 
-/** text.split(sep) for a variable, refused past MAX_ARRAY parts before more than that are made */
 const splitCapped = (name: string, text: string, sep: string): string[] => {
   const parts = text.split(sep, MAX_ARRAY + 1)
   if (parts.length > MAX_ARRAY) throw new DefeatError(`${name}: the text splits into over ${MAX_ARRAY} parts`)
   return parts
 }
 
-/** Index of the first (or last) item looseEquals to v, comparing at most MAX_STRING characters of item text in all */
 const indexOf = (ctx: Ctx, name: string, v: Value, last: boolean) => {
   const a = list(ctx, name)
   if (!a) return -1
@@ -274,7 +271,6 @@ export default defineModule({
       args: [arg.string().optional(), arg.string().rest()],
       run: (ctx, name, names) => {
         const lists = names.map((n) => list(ctx, n) ?? [])
-        // counted before anything is copied: concatenating an array with itself doubles it every call
         const total = lists.reduce((sum, a) => sum + a.length, 0)
         if (total > MAX_ARRAY) throw new DefeatError(`$arrayConcat: ${total} items is over the limit of ${MAX_ARRAY}`)
         return output(ctx, name, lists.flat())

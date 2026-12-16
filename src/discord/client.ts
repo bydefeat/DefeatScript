@@ -60,10 +60,8 @@ export interface Extension {
   setup?: (client: DefeatClient) => void | Promise<void>
 }
 
-/** Events whose data is the guild itself: its ID is the event's id. */
 const GUILD_EVENTS = new Set(["guildCreate", "guildUpdate", "guildDelete", "guildAvailable", "guildUnavailable"])
 
-/** The guild an event belongs to: its message's, the event's own, or its guild object's. */
 const guildOf = (data: Record<string, unknown>, type?: string): string | undefined => {
   if (type && GUILD_EVENTS.has(type)) {
     const id = (data.event as { id?: unknown } | undefined)?.id
@@ -77,7 +75,6 @@ const guildOf = (data: Record<string, unknown>, type?: string): string | undefin
   return undefined
 }
 
-/** The DM channel an event without a guild happened in. */
 const dmOf = (data: Record<string, unknown>): string | undefined => {
   for (const source of [data.message, data.interaction, data.event]) {
     const id = (source as { channel_id?: unknown } | undefined)?.channel_id
@@ -96,17 +93,7 @@ export interface ClientOptions {
   commands?: Command[] | string
   functions?: (FunctionDef | Module)[]
   allowUnsafe?: boolean
-  /**
-   * Let scripts reach loopback, private and link-local addresses ($httpRequest, $ws, image and audio
-   * URLs). Off by default: a script could otherwise read cloud metadata or the host's own services.
-   */
   allowPrivateNetwork?: boolean
-  /**
-   * Run every script as if each guild had its own bot: Discord requests, gateway commands, guild
-   * arguments and stored variables are confined to the guild the script runs for. Unsafe functions
-   * and admin functions (the bot's profile, status, global commands, destroy) are refused at compile
-   * time. Meant for bots that run code written by the servers they are in.
-   */
   sandbox?: boolean
   allowBots?: boolean
   intents?: number
@@ -115,7 +102,6 @@ export interface ClientOptions {
   store?: Store
   prefixCaseInsensitive?: boolean
   shards?: number | "auto"
-  /** Milliseconds one script run may take. Timers and $async code get the same budget for every run of theirs. */
   timeout?: number
   respondOnEdit?: number
   restrictions?: { userIDs?: string[]; guildIDs?: string[] }
@@ -123,33 +109,22 @@ export interface ClientOptions {
   extensions?: Extension[]
   applicationCommands?: string
   onError?: (error: unknown) => void
-  /**
-   * Under sandbox: what each guild (and each DM) may use, so one server cannot take the bot's shared
-   * capacity from the others. Defaults: 300 Discord requests a minute, 25 runs at once, 10 000 stored
-   * keys and 10 MB of them. Infinity turns a limit off.
-   */
   tenantLimits?: Partial<TenantLimits>
-  /** Told of every rate limit Discord answers with (429), for logs and metrics */
   onRateLimit?: (info: RateLimitInfo) => void
 }
 
 export class DefeatClient {
   readonly registry: Registry
   readonly rest: Rest
-  /** Under sandbox: each guild's use of its tenantLimits */
   readonly quotas: Quotas
-  /** The store as configured; scripts see it through store, which is per guild under sandbox. */
   readonly baseStore: Store
   private readonly tenantStores = new Map<string, Store>()
   readonly cache = new Cache()
   readonly commands: CompiledCommand[] = []
   readonly listeners = new Set<DispatchListener>()
   private readonly timers = new Set<ReturnType<typeof setTimeout>>()
-  /** Timers and sockets of this client's scripts, cleared by destroy() */
   readonly scriptTimers = new Resources()
-  /** Under sandbox: each tenant's timers and sockets */
   private readonly tenantResources = new Map<string, Resources>()
-  /** Aborted by destroy(): ends every running script, $wait and timer of this client. */
   private lifetime = new AbortController()
   private readonly customEvents: Set<string>
   private readonly prefixes: (string | Program)[]
@@ -207,7 +182,6 @@ export class DefeatClient {
     return this
   }
 
-  /** Replaces every command loaded from files at once, keeping the old ones when any new one fails to compile. */
   replaceFileCommands(commands: Command[]): void {
     const compiled = this.compileCommands(commands)
     const kept = this.commands.filter((x) => !x.command.path)
@@ -278,7 +252,6 @@ export class DefeatClient {
     })
   }
 
-  /** The store scripts use: under sandbox, the current guild's own part of it. */
   get store(): Store {
     const tenant = this.options.sandbox ? currentTenant() : undefined
     if (!tenant) return this.baseStore
@@ -286,18 +259,15 @@ export class DefeatClient {
     const known = this.tenantStores.get(id)
     if (known) return known
     const store = this.quotas.limitStore(tenantStore(this.baseStore, tenant), tenant)
-    // views are cheap to make again: keep the map from growing with every DM channel
     if (this.tenantStores.size >= 1000) this.tenantStores.delete(this.tenantStores.keys().next().value as string)
     this.tenantStores.set(id, store)
     return store
   }
 
-  /** How this client compiles scripts: sandbox refuses unsafe and admin functions. */
   get compileOptions(): CompileOptions {
     return { allowUnsafe: !this.options.sandbox && this.options.allowUnsafe, sandbox: this.options.sandbox }
   }
 
-  /** Runs a program for an event the way every script of this client runs: options, and the sandbox tenant. */
   runScript(program: Program, data: Record<string, unknown>): MaybePromise<string | null> {
     const options = this.runOptions(data)
     if (!this.options.sandbox) return withRun(() => run(program, options))
@@ -317,7 +287,6 @@ export class DefeatClient {
     })
   }
 
-  /** The sandbox tenant of an event: the one its data names (schedules), else the guild it belongs to. */
   tenantOf(data: Record<string, unknown>, type?: string): Tenant {
     const given = data.tenant as Tenant | undefined
     if (given) return given
@@ -345,20 +314,14 @@ export class DefeatClient {
     stopWaiting(this)
     this.lifetime.abort()
     this.lifetime = new AbortController()
-    // login() may be called again: its READY must start schedules and run clientReady again
     this.readyAt = undefined
     this.readyRan = false
   }
 
-  /** What this client's scripts may reach over the network. */
   get netPolicy(): NetPolicy {
     return { ...defaultNet, allowPrivate: !!this.options.allowPrivateNetwork }
   }
 
-  /**
-   * Timers and sockets a run registers in. Under sandbox every guild has its own, so one guild can
-   * neither clear nor overwrite another's named timers or reach its sockets.
-   */
   resourcesFor(data: Record<string, unknown>): Resources {
     if (!this.options.sandbox) return this.scriptTimers
     const tenant = (data.tenant as Tenant | undefined) ?? currentTenant() ?? this.tenantOf(data)
@@ -371,7 +334,6 @@ export class DefeatClient {
     return resources
   }
 
-  /** Options every script run of this client shares: its resources, error reporting, network policy and time limit. */
   runOptions(data: Record<string, unknown>): RunOptions {
     return {
       data,
@@ -379,7 +341,6 @@ export class DefeatClient {
       onError: (e) => this.report(e),
       net: this.netPolicy,
       signal: this.lifetime.signal,
-      // under sandbox one guild's run must not hold the bot for ever: a minute unless set (0 turns it off)
       timeout: this.options.timeout ?? (this.options.sandbox ? 60_000 : undefined),
     }
   }
@@ -391,7 +352,6 @@ export class DefeatClient {
   }
 
   report(error: unknown): void {
-    // the owner's handler and error commands run as the framework, not as the script that failed
     asFramework(() => this.reportNow(error))
   }
 
@@ -438,7 +398,6 @@ export class DefeatClient {
     const old = this.cache.previous(event, data)
     const { derived, suppress } = this.cache.derive(event, data)
     this.cache.update(event, data)
-    // one broken listener (an extension) must not stop the cache or the other listeners and commands
     for (const listener of this.listeners) {
       try {
         listener(event, data, shard)
@@ -452,7 +411,6 @@ export class DefeatClient {
     if (this.options.trackInvites && event === "GUILD_CREATE") this.track((data as { id: string }).id)
     if (!name || suppress) return
     if (name === "clientReady") {
-      // READY comes once per shard and again after every re-identify, clientReady runs once when all are up
       if (!this.readyAt || this.readyRan) return
       this.readyRan = true
     }
@@ -495,7 +453,6 @@ export class DefeatClient {
     return all.some((p) => p instanceof Promise) ? Promise.all(all) : (all as string[])
   }
 
-  /** Whether options.restrictions let this user, in this guild, use the bot. */
   allowed(user: string | undefined, guild: string | undefined): boolean {
     const { userIDs, guildIDs } = this.options.restrictions ?? {}
     if (userIDs && !(user && userIDs.includes(user))) return false
@@ -545,7 +502,6 @@ export class DefeatClient {
       unknown
     >
     if (this.options.sandbox) runData.tenant = this.tenantOf(runData, c.type)
-    // under sandbox the reply and its timed delete are the script's own requests, confined like the rest
     const confined = <T>(fn: () => T): T => (this.options.sandbox ? withTenant(runData.tenant as Tenant, fn) : fn())
     try {
       const output = await this.runScript(c.program, runData)

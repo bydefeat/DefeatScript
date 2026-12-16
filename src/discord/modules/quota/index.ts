@@ -12,7 +12,6 @@ export default defineModule({
     defineFunction({
       name: "$sandboxUsage",
       args: [arg.enum(KINDS)],
-      // outside the sandbox nothing is counted
       run: (ctx, kind) => {
         const { client } = discord(ctx)
         const tenant = client.options.sandbox ? currentTenant() : undefined

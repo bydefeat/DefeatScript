@@ -9,7 +9,6 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 describe("review fixes: core", () => {
   test("$async writes to the scope it was started in, not the one the caller moved into", async () => {
-    // the main run is inside a $loop body (a child scope) when the async code writes
     expect(await exec("$async[$wait[5ms]$let[leak;1]]$loop[1;$wait[30ms]]$has[leak]")).toBe("true")
     expect(await exec("$async[$wait[5ms]$let[leak;1]]$wait[30ms]$has[leak]")).toBe("true")
   })
@@ -37,7 +36,6 @@ describe("review fixes: core", () => {
     const b = new Timers()
     const scope = new Scope()
     await exec("$let[n;0]$setInterval[$letSum[n;1];10ms;tick]", { timers: a, scope })
-    // another owner using the same name does not touch it
     expect(await exec("$clearInterval[tick]", { timers: b })).toBe("false")
     await waitFor(() => Number(scope.get("n")) >= 2)
     a.clearAll()

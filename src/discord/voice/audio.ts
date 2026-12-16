@@ -36,7 +36,6 @@ export async function* transcode(
     process.env.FFMPEG_PATH || "ffmpeg",
     [
       ...["-hide_banner", "-loglevel", "error", "-nostdin"],
-      // "file:" + an absolute path, so a path starting with "-" is never read as an ffmpeg option
       ...["-protocol_whitelist", file ? "file" : "pipe", "-i", file ? `file:${resolve(input)}` : "pipe:0"],
       ...["-vn", "-c:a", "libopus", "-b:a", "128k", "-ar", "48000", "-ac", "2", "-f", "ogg", "pipe:1"],
     ],
@@ -100,7 +99,6 @@ export const openAudio = async (
   let body: AsyncIterable<Uint8Array>
   if (local) body = createReadStream(resolve(source))
   else {
-    // a stream has no size to cap, but its host must be public; no timeout either, a track plays for long
     const res = await guardedFetch(source, {}, { ...net, timeout: 2 ** 31 - 1 }, signal)
     if (!res.ok || !res.body) throw new DefeatError(`could not fetch audio (HTTP ${res.status})`)
     body = res.body

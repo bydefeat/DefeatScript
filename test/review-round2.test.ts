@@ -3,7 +3,6 @@ import { start, waitFor } from "@/test/harness"
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-// the fake gateway's messages come from guild 400, channel 200
 const sandboxed = (code: string) =>
   start([{ name: "t", code }], { sandbox: true }).then(async (s) => {
     s.discord.dispatch("GUILD_CREATE", {
@@ -55,7 +54,6 @@ describe("sandbox: waiting for events", () => {
     await sleep(30)
     discord.dispatch("MESSAGE_CREATE", otherGuildMessage("102", "spoof"))
     await waitFor(() => discord.posts.length === 1, 1000).catch(() => {})
-    // the wait timed out with nothing: the message from guild 401 did not count
     expect(discord.posts.map((p) => p.body.content)).toEqual([])
   })
 })
@@ -206,10 +204,8 @@ describe("runtime: cache, waits and teardown", () => {
     const cache = new Cache()
     cache.derive("READY", { guilds: [{ id: "g" }] })
     cache.derive("GUILD_DELETE", { id: "g", unavailable: true })
-    // left while still unavailable: both the outage and the startup load are forgotten
     cache.derive("GUILD_DELETE", { id: "g" })
     expect(cache.derive("GUILD_CREATE", guild("g")).suppress).toBe(false)
-    // a guild that loads after an outage during startup counts once, as available again
     cache.derive("READY", { guilds: [{ id: "h" }] })
     cache.derive("GUILD_DELETE", { id: "h", unavailable: true })
     expect(cache.derive("GUILD_CREATE", guild("h")).derived.map((x) => x[0])).toEqual(["guildAvailable"])

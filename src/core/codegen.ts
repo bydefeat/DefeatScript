@@ -92,8 +92,6 @@ class Codegen {
       if (r instanceof Signal) return r
       let v: Value = r ?? null
       sizeCheck(name, v)
-      // `$get[f].txt`, `https://$get[d].com`: on text, a number or a boolean the dots were never
-      // property access, and are kept as the text they were written as
       if (props.length && (typeof v === "string" || typeof v === "number" || typeof v === "boolean"))
         return negated ? "" : `${stringify(v)}.${props.join(".")}`
       for (const key of props) {
@@ -113,7 +111,6 @@ class Codegen {
           span,
           source,
         )
-      // counted while this call is on the stack: a call that goes async returns, and its stack with it
       ctx.frames++
       try {
         return then(
@@ -213,7 +210,6 @@ class Codegen {
       }
       const code = this.parts(e.parts)
       if (!e.quoted) return code
-      // a quoted operand is always a string, even when it is a single $call
       return (ctx) => then(code(ctx), (v) => (v instanceof Signal ? v : stringify(v)))
     }
     if (e.kind === "unary") {
@@ -271,7 +267,6 @@ function compare(op: string, a: Value, b: Value): boolean {
   }
 }
 
-/** One call's result within the caps of limits.ts, whichever function built it */
 function sizeCheck(name: string, v: Value): void {
   if (typeof v === "string" ? v.length > MAX_STRING : Array.isArray(v) && v.length > MAX_ARRAY)
     throw new DefeatError(`${name}: result of ${(v as string | Value[]).length} is over the size limit`)

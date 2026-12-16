@@ -21,18 +21,11 @@ COLORS.forEach((c, i) => {
   STYLES[`${bg}Bright`] = [100 + i, 49]
 })
 
-/** Longest message a script writes to the console in one call, in characters */
 export const MAX_LOG = 4000
 
-/**
- * Script text made safe for a terminal, and cut to MAX_LOG characters: escape sequences (colors,
- * cursor moves, clearing the screen, window titles) and other control characters are removed, so a
- * guild's script cannot rewrite or hide what the bot's console shows. Newlines and tabs are kept.
- */
 export const sanitize = (text: string): string => {
   const end = Math.min(text.length, MAX_LOG * 4)
   const code = (i: number) => text.charCodeAt(i)
-  /** index after a control string (OSC, DCS, ...) starting at i: up to BEL, ST or ESC \\ */
   const skipString = (i: number) => {
     for (; i < end; i++) {
       const c = code(i)
@@ -41,7 +34,6 @@ export const sanitize = (text: string): string => {
     }
     return i
   }
-  /** index after a CSI sequence whose parameters start at i */
   const skipCsi = (i: number) => {
     while (i < end && code(i) >= 0x20 && code(i) <= 0x3f) i++
     return i < end && code(i) >= 0x40 && code(i) <= 0x7e ? i + 1 : i
@@ -51,7 +43,6 @@ export const sanitize = (text: string): string => {
   let i = 0
   while (i < end && out.length + (i - from) <= MAX_LOG) {
     const c = code(i)
-    // printable, a tab or a newline
     if ((c >= 0x20 && c < 0x7f) || c > 0x9f || c === 0x09 || c === 0x0a) {
       i++
       continue
@@ -72,7 +63,6 @@ export const sanitize = (text: string): string => {
   return `${out.slice(0, MAX_LOG)}… (truncated, ${text.length} characters in all)`
 }
 
-/** Looked up when called, so a console replaced after this module loaded is the one written to */
 const LOGGERS = {
   Warn: "warn",
   Deprecated: "warn",

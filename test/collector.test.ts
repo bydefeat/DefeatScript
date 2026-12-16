@@ -72,7 +72,6 @@ describe("message collector", () => {
     await sleep(30)
     say(discord, "a")
     await waitFor(() => discord.posts.some((p) => p.body.content === "echo 1"))
-    // the bot's own "echo 1" comes back through the gateway: it is not collected
     say(discord, "echo 1", "1")
     say(discord, "b")
     await waitFor(() => discord.posts.some((p) => String(p.body.content).startsWith("over")))
@@ -127,7 +126,6 @@ describe("component collector", () => {
       c.body.type,
       c.body.data?.content,
     ])
-    // the first click is answered by its code, the fourth (no reply in its code) acknowledged
     expect(types).toEqual([
       [0, 4, "hi 1"],
       [3, 6, undefined],

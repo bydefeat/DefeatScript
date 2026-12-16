@@ -237,7 +237,6 @@ export default defineModule({
       brackets: false,
       args: [arg.string().rest()],
       run: (ctx, name) => {
-        // in a DM there is no guild: empty, as with $channelID outside a channel
         if (!name?.length) return eventGuild(ctx) ? contextGuild(ctx, "$guildID") : undefined
         const wanted = name.join(";")
         return [...discord(ctx).client.cache.guilds.values()].find((g) => g.name === wanted)?.id ?? null

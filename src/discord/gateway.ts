@@ -26,12 +26,9 @@ export class Gateway {
   private acked = true
   private sentAt = 0
   private destroyed = false
-  /** Connections in a row that ended before READY or RESUMED, for the reconnect backoff. */
   private failures = 0
   private helloTimer?: ReturnType<typeof setTimeout>
-  /** The one pending reconnect: a new one replaces it, so attempts never run side by side */
   private retryTimer?: ReturnType<typeof setTimeout>
-  /** Milliseconds to wait for Hello before the connection counts as dead. */
   static helloTimeout = 20_000
 
   get shardId(): number {
@@ -49,7 +46,6 @@ export class Gateway {
   connect(resume = false): void {
     if (this.destroyed) return
     clearTimeout(this.retryTimer)
-    // one socket per shard: an earlier one still open is dropped (its events are ignored once replaced)
     const previous = this.ws
     this.ws = undefined
     previous?.close(4000)
@@ -74,7 +70,6 @@ export class Gateway {
     ws.onclose = (e) => {
       if (this.ws === ws) this.onClose(e.code)
     }
-    // a socket that opens but never says Hello would otherwise hang this shard forever
     clearTimeout(this.helloTimer)
     this.helloTimer = setTimeout(() => {
       if (this.ws !== ws) return
@@ -84,7 +79,6 @@ export class Gateway {
     }, Gateway.helloTimeout)
   }
 
-  /** Delay before the next attempt: doubling with every failure in a row, with jitter, at most a minute. */
   private backoff(): number {
     const base = this.options.reconnectDelay ?? 1000
     const n = Math.min(this.failures, 6)

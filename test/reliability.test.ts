@@ -9,7 +9,6 @@ afterEach(() => {
   for (const s of servers.splice(0)) s.stop(true)
 })
 
-/** An HTTP server answering with the given handler, counting requests by method. */
 const serve = (handler: (req: Request, n: number) => Response | Promise<Response>) => {
   let n = 0
   const seen: string[] = []
@@ -84,7 +83,6 @@ describe("REST reliability", () => {
     })
     const rest = new Rest("t", api)
     rest.timeout = 40
-    // 25 KB at 50 KB/s adds 500 ms, far more than the 80 ms the server takes
     const files = [{ name: "a.bin", data: new Uint8Array(25_000) }]
     expect(await rest.request("POST", "/channels/1/messages", {}, undefined, files as never)).toEqual({ id: "1" })
   })
@@ -140,12 +138,10 @@ describe("gateway reliability", () => {
       Gateway.helloTimeout = before
     }
     const gaps = opened.slice(1).map((t, i) => t - (opened[i] as number))
-    // 30 ms hello wait plus 20·2^n ms backoff (±25%): the third gap is clearly longer than the first
     expect(gaps[2] as number).toBeGreaterThan(gaps[0] as number)
   })
 
   test("after a long outage only one socket comes back, with one identify", async () => {
-    // a port nothing listens on yet
     const probe = Bun.serve({ port: 0, fetch: () => new Response("") })
     const port = probe.port
     probe.stop(true)
@@ -163,7 +159,6 @@ describe("gateway reliability", () => {
     let identifies = 0
     try {
       gateway.connect()
-      // long enough for the backoff to outgrow the hello timeout several times
       await sleep(700)
       const server = Bun.serve({
         port,
@@ -312,7 +307,6 @@ describe("cache bounds", () => {
       for (const id of ["d1", "d2", "d3", "d4", "d5"]) cache.rememberChannel({ id, type: 1 } as never)
       cache.rememberChannel({ id: "gc", type: 0, guild_id: "g" } as never)
       expect([...cache.channels.keys()].sort()).toEqual(["d3", "d4", "d5", "gc"])
-      // touching a channel again makes it the newest
       cache.rememberChannel({ id: "d3", type: 1 } as never)
       cache.rememberChannel({ id: "d6", type: 1 } as never)
       expect([...cache.channels.keys()].sort()).toEqual(["d3", "d5", "d6", "gc"])

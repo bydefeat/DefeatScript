@@ -224,7 +224,6 @@ const fakeVoice = async (
 }
 
 const connect = async (endpoint: string) => {
-  // the audio test servers run on localhost
   const { discord, client, errors } = await start([], { allowPrivateNetwork: true })
   const joined = joinVoice(client, "400", "500")
   await waitFor(() => discord.received.some((p) => p.op === 4))
@@ -376,8 +375,6 @@ describe("review: voice connection", () => {
       const loading = c.play(`http://localhost:${http.port}/b.ogg`)
       c.destroy()
       await loading
-      // destroyed before the request went out (the URL is still being checked) or while it streams:
-      // either way no request is left open
       await sleep(50)
       await waitFor(() => aborted === requests)
     } finally {

@@ -69,7 +69,6 @@ export class VoiceConnection {
   private track?: Track
   private wake?: () => void
   private destroyed = false
-  /** Tracks that are still loading, aborted by stop(), skip() and destroy() */
   private readonly loads = new Set<AbortController>()
   private dave?: DaveSession
 
@@ -87,7 +86,6 @@ export class VoiceConnection {
   }
 
   join(channel: string, selfMute: boolean, selfDeaf: boolean, timeout = 15_000): Promise<void> {
-    // reject() also clears the old join's timer, which would otherwise destroy the newer connection
     this.reject(new DefeatError("voice join superseded by another join"))
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -138,7 +136,6 @@ export class VoiceConnection {
 
   async play(source: string): Promise<void> {
     const abort = new AbortController()
-    // reachable while the track still loads, so stop() and destroy() can cancel the fetch or ffmpeg
     this.loads.add(abort)
     let packets: AsyncGenerator<Uint8Array>
     let first: IteratorResult<Uint8Array>
@@ -146,7 +143,6 @@ export class VoiceConnection {
       packets = oggPackets(await openAudio(source, abort.signal, this.client.netPolicy))
       first = await packets.next()
     } catch (e) {
-      // stopped or destroyed while loading: that is what was asked for, not a failure
       if (abort.signal.aborted) return
       throw e
     } finally {
@@ -228,7 +224,6 @@ export class VoiceConnection {
         })
     }
     ws.onmessage = (e) => {
-      // a replaced socket (heartbeat timeout, reconnect) must not drive the current session
       if (this.ws !== ws) return
       try {
         if (typeof e.data === "string") return this.onPayload(JSON.parse(e.data) as VoicePayload)

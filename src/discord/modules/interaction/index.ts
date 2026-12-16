@@ -346,7 +346,6 @@ export default defineModule({
         const i = interactionOf(ctx)
         const modal = build(ctx).modal
         if (!i || !canModal(i) || !modal) return
-        // only as the first answer to the interaction: after $defer or a reply Discord refuses it
         if (ack(i).replied || ack(i).deferred) {
           failed(undefined)(new DefeatError("$showModal: the interaction was already answered or deferred"))
           return

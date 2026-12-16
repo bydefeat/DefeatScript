@@ -52,7 +52,6 @@ test("member actions add roles one by one, ban and report failures as false", as
   discord.routes.set("PUT /guilds/400/members/300/roles/12", null)
   discord.routes.set("PUT /guilds/400/bans/9", null)
   expect((await reply(discord, "!t"))?.content).toBe("true true false")
-  // the role is added through its own route, never by writing back a role list read earlier
   expect(discord.requests.some((r) => r.method === "PATCH")).toBe(false)
   expect(discord.requests.some((r) => r.method === "PUT" && r.path === "/guilds/400/members/300/roles/12")).toBe(true)
   expect(discord.requests.find((r) => r.path === "/guilds/400/bans/9")?.reason).toBe("spam")

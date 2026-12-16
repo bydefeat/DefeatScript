@@ -4,7 +4,6 @@ import { DefeatError } from "@/core/syntax/ast"
 
 export type ArgKind = "string" | "number" | "bool" | "any" | "array" | "expr" | "lazy" | "lazyExpr" | "enum" | "source"
 
-/** Runs the deferred code, on `ctx` when given (a forked context), otherwise on the caller's context. */
 export type Lazy = (ctx?: Ctx) => MaybePromise<Result>
 export type LazyExpr = (ctx?: Ctx) => MaybePromise<boolean | Signal>
 
@@ -70,7 +69,6 @@ type ArgValue<A> =
 
 export type ArgValues<A extends readonly Arg[]> = { -readonly [I in keyof A]: ArgValue<A[I]> }
 
-/** safe: anyone; unsafe: needs allowUnsafe (host access); admin: acts on the whole bot, refused under sandbox */
 export type Tier = "safe" | "unsafe" | "admin"
 
 export interface FunctionSpec<A extends readonly Arg[]> {
@@ -119,7 +117,6 @@ export class Registry {
   }
 
   add(...items: (FunctionDef | Module)[]): this {
-    // every name is checked before any is added: a duplicate leaves the registry as it was
     const seen = new Set<string>()
     for (const item of items)
       for (const fn of "functions" in item ? item.functions : [item]) {
@@ -135,10 +132,6 @@ export class Registry {
     return this
   }
 
-  /**
-   * Adds functions, replacing any with the same name, the last of them winning when the items repeat a
-   * name. It cannot fail halfway, so a repeated name never leaves a function removed and not put back.
-   */
   replace(...items: (FunctionDef | Module)[]): this {
     const latest = new Map<string, [FunctionDef, string | undefined]>()
     for (const item of items)

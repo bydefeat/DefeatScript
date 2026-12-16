@@ -137,7 +137,6 @@ export default defineModule({
       args: [arg.string().rest()],
       run: async (ctx, emojis) => {
         const { client } = discord(ctx)
-        // there is nothing to react to without a message (an interaction, a schedule)
         const message = contextMessageId(ctx)
         if (!message) throw new DefeatError("$react can only be used where there is a message")
         const channel = contextChannel(ctx, "$react")

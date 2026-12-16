@@ -207,7 +207,6 @@ export default defineModule({
       brackets: false,
       args: [arg.string(), arg.string(), colorChoice],
       run: async (ctx, g, r, which) => {
-        // no color (0) is #000000, as the role's color property reads; a missing secondary color is empty
         const c = colorOf((await loadRole(ctx, "$roleColor", g, r)).role, which)
         return c == null ? null : (hex(c) ?? "#000000")
       },
@@ -259,7 +258,6 @@ export default defineModule({
       name: "$roleTags",
       brackets: false,
       args: [arg.string(), arg.string(), arg.string().optional()],
-      // every tag Discord sends counts: bot_id and the other ID tags carry a value, the flag tags are null
       run: async (ctx, g, r, sep) => {
         const tags = Object.keys((await loadRole(ctx, "$roleTags", g, r)).role.tags ?? {}).map((k) => TAGS[k] ?? k)
         return sep === undefined ? tags : tags.join(sep)

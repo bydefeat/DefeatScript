@@ -4,7 +4,6 @@ import { parseExpr } from "@/core/syntax/parser"
 
 export interface CheckOptions {
   allowUnsafe?: boolean
-  /** Refuse admin functions, which act on the whole bot rather than the guild a script runs for. */
   sandbox?: boolean
 }
 
@@ -16,7 +15,6 @@ export function check(ast: Part[], registry: Registry, source: string, options: 
     for (const p of parts) if (p.kind === "call") visitCall(p)
   }
 
-  // suggestions cost a comparison with every function name: a few are plenty
   let suggestions = 0
   const visitCall = (c: Call) => {
     const given = c.args ?? []
@@ -82,7 +80,6 @@ function suggest(name: string, names: Iterable<string>): string | undefined {
   let bestDistance = 3
   if (name.length > 64) return undefined
   for (const candidate of names) {
-    // the distance is at least the difference in length
     if (Math.abs(candidate.length - name.length) >= bestDistance) continue
     const d = distance(name.toLowerCase(), candidate.toLowerCase())
     if (d < bestDistance) {

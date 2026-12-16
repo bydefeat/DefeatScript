@@ -54,7 +54,6 @@ const button = (id: string, label: string, style: string, emo?: string, disabled
   else if (s === 6) btn.sku_id = id
   else btn.custom_id = id
   if (s !== 6) {
-    // Discord refuses an empty label: a button may have an emoji only
     if (label) btn.label = label
     if (emo) btn.emoji = emoji(emo)
   }
@@ -132,7 +131,6 @@ const toRow = (ctx: Ctx, comp: Comp) => {
   } else b.row?.components?.push(comp)
 }
 
-/** Components V2 top-level types: a message with any of them needs the IS_COMPONENTS_V2 flag. */
 const V2_TYPES = [9, 10, 12, 13, 14, 17]
 
 const fetchMessage = (ctx: Ctx, channel: string, id: string) =>
@@ -140,12 +138,6 @@ const fetchMessage = (ctx: Ctx, channel: string, id: string) =>
 
 const compsOf = (message: APIMessage) => (message.components ?? []) as unknown as Comp[]
 
-/**
- * Writes a message's components back. Components V2 are sent with their flag; SuppressEmbeds, the only
- * other flag an edit may set, is kept. With `fn`, the components are checked against Discord's limits
- * like a new message's: an edit that adds or changes components names it, one that only removes or
- * disables them does not.
- */
 const saveComps = async (
   ctx: Ctx,
   fn: string | undefined,
@@ -193,10 +185,6 @@ const setDisabled = (list: (Comp | undefined)[], disabled: boolean, onlyButtons:
 
 const findButton = (comps: Comp[], id: string) => [...walk(comps)].find((c) => c.type === 2 && c.custom_id === id)
 
-/**
- * Removes the component with this custom ID wherever it is: a top-level row, or a row inside a
- * container or section (Components V2). A row left empty goes too. Returns the list it was in.
- */
 const removeById = (comps: Comp[], id: string): { parent: Comp; emptied: boolean } | undefined => {
   for (let i = 0; i < comps.length; i++) {
     const c = comps[i] as Comp
@@ -507,7 +495,6 @@ export default defineModule({
         editMessage("$addButtonTo")(ctx, channel, message, (comps) => {
           const btn = button(id, label, style, emo, disabled)
           const last = comps.at(-1)
-          // a row holds five buttons and no select menu; otherwise the button starts a new row
           const fits =
             last?.type === 1 && (last.components ?? []).length < 5 && last.components?.every((c) => c.type === 2)
           if (fits) last.components?.push(btn)

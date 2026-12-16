@@ -142,20 +142,15 @@ const schedule = (kind: "timeout" | "interval") =>
     run: (ctx, code: Lazy, time, name) => {
       const ms = time ? delay(time) : 0
       const timers = ctx.resources
-      // a named timer replaces its namesake, so it only counts when the name is new
       if (timers.all.size >= Resources.limits.timers && !(name && timers.named[kind].has(name)))
         throw new DefeatError(`Too many timers running (limit ${Resources.limits.timers}); clear some first`)
-      // the scope is the one where the timer was set ($loop's variable included), not wherever the
-      // run that set it happens to be when it fires
       const scope = ctx.scope
-      /** An interval's tick still running (it waits): the next one is skipped, ticks never pile up */
       let running = false
       const tick = async () => {
         const forget = () => {
           timers.all.delete(id)
           if (name && timers.named[kind].get(name) === id) timers.named[kind].delete(name)
         }
-        // the owner went away; the run that started the timer running out of time does not end it
         if (ctx.cancelled) {
           clearTimeout(id)
           return forget()
@@ -163,7 +158,6 @@ const schedule = (kind: "timeout" | "interval") =>
         if (kind === "timeout") forget()
         if (running) return
         running = true
-        // every tick gets a fresh context: its own step budget and scope, no interleaving with other ticks
         const forked = ctx.fork({ scope, detached: true })
         await Promise.resolve()
           .then(() => code(forked))
@@ -198,10 +192,8 @@ export default defineModule({
       run: (ctx, duration) =>
         new Promise<string>((resolve, reject) => {
           const signal = ctx.limits.signal
-          // a run that is already over does not wait out the whole duration first
           if (signal?.aborted || ctx.remaining() <= 0) return reject(new DefeatError("Run aborted"))
           const ms = delay(duration)
-          // counted while it waits: thousands of $async each waiting an hour would hold their contexts
           const release = ctx.resources.hold("$wait")
           const abort = () => {
             clearTimeout(timer)

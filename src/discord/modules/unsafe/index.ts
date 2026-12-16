@@ -76,7 +76,6 @@ export default defineModule({
       args: [arg.string(), arg.bool().optional()],
       run: (ctx, code) => {
         const { client } = discord(ctx)
-        // never allowUnsafe: evaluated text often comes from users ($eval[$message])
         return compile(code, client.registry, { sandbox: client.options.sandbox }).code(ctx)
       },
     }),

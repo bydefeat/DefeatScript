@@ -33,9 +33,7 @@ export function memoryStore(): Store {
 }
 
 export interface SqliteStoreOptions {
-  /** Milliseconds between sweeps that delete expired keys; 0 turns sweeping off. Default 10 minutes. */
   sweepInterval?: number
-  /** Milliseconds a write waits for another process holding the database lock. Default 5000. */
   busyTimeout?: number
 }
 
@@ -49,7 +47,6 @@ export async function sqliteStore(
   const db = open(path)
   const busy = Math.max(0, Math.floor(options.busyTimeout ?? 5000))
   db.exec(`PRAGMA busy_timeout = ${busy}`)
-  // WAL lets readers go on while one connection writes; in-memory databases keep their own journal mode
   if (path !== ":memory:" && path !== "") {
     db.exec("PRAGMA journal_mode = WAL")
     db.exec("PRAGMA synchronous = NORMAL")
@@ -68,16 +65,12 @@ export async function sqliteStore(
   const sweep = () => Number(sweepStmt.run(Date.now()).changes)
   sweep()
   const every = options.sweepInterval ?? 600_000
-  // expired keys that are never read again would otherwise stay on disk forever
-  // a busy or closed database must not throw out of a timer, which would end the process
   const timer =
     every > 0
       ? setInterval(() => {
           try {
             sweep()
-          } catch {
-            // the next sweep tries again
-          }
+          } catch {}
         }, every)
       : undefined
   timer?.unref?.()
@@ -89,14 +82,7 @@ export async function sqliteStore(
       return row ? (JSON.parse(row.value) as Value) : undefined
     },
     set: (key, value, ttl) => {
-      setStmt.run(
-        key,
-        // JSON has no NaN or Infinity: kept as their text, which a script reads the same, not as null.
-        // The text is capped as it is written: a value that holds one array many times over can be
-        // small in memory and gigabytes as text
-        toJSON(value, { nonFinite: "text" }) ?? "null",
-        ttl ? Date.now() + ttl : 0,
-      )
+      setStmt.run(key, toJSON(value, { nonFinite: "text" }) ?? "null", ttl ? Date.now() + ttl : 0)
     },
     delete: (key) => Number(delStmt.run(key).changes) > 0,
     list: (prefix) =>

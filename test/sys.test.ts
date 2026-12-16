@@ -7,7 +7,6 @@ import { enums } from "@/discord/enums"
 import { reply, start, waitFor } from "@/test/harness"
 
 const registry = new Registry(...stdlib)
-// the test servers run on localhost, which scripts may only reach when private addresses are allowed
 const local = { allowPrivate: true }
 const exec = (code: string) => run(compile(code, registry, { allowUnsafe: true }), { net: local })
 

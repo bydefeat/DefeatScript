@@ -49,7 +49,6 @@ describe("round 4 core: text of shared values (1)", () => {
     for (const fn of ["$jsonStringify[x]", "$arrayJoin[x]", "$get[x]"]) {
       expect(() => exec(`$let[x;a]$loop[25;$let[x;$array[$get[x];$get[x]]]]${fn}`)).toThrow("limit")
     }
-    // one long text held a thousand times
     const big = "$arrayCreate[a;1000]$arrayFill[a;$repeat[x;9000000]]$arrayPushJSON[a;[1]]"
     for (const fn of ["$arrayJoin[a]", "$get[a]", "$arrayJoin[b]"]) {
       const [e, took] = timed(() => exec(`${big}$let[b;$array[$get[a];$get[a]]]${fn}`))
@@ -59,13 +58,11 @@ describe("round 4 core: text of shared values (1)", () => {
     const [r2, took2] = timed(() => exec(`${big}$arrayIncludes[a;$array[1]] $arrayUnique[a;b]$arrayLength[b]`))
     expect(r2).toBe("true 2")
     expect(took2).toBeLessThan(1500)
-    // many distinct arrays, each a large text, are compared up to the limit only
     const [r3, took3] = timed(() =>
       exec("$let[s;$repeat[x;9000000]]$arrayCreate[c;100]$arrayMap[c;i;$array[$get[s]];c]$arrayUnique[c;d]"),
     )
     expect(String(r3)).toContain("Comparing array items as text over the limit")
     expect(took3).toBeLessThan(1500)
-    // a shared value of modest size is still written in full
     expect(exec("$let[x;a]$loop[3;$let[x;$array[$get[x];$get[x]]]]$get[x]")).toBe(
       '[[["a","a"],["a","a"]],[["a","a"],["a","a"]]]',
     )
@@ -127,7 +124,6 @@ describe("round 4 core: buffers (3)", () => {
   test("one run holds at most bufferLimits.total bytes of buffers, its $async code included", async () => {
     bufferLimits.total = 1000
     expect(() => exec("$bufferAlloc[a;600]$bufferAlloc[b;600]")).toThrow("over the limit of 1000")
-    // replacing or shrinking a buffer gives its bytes back
     expect(exec("$bufferAlloc[a;600]$bufferAlloc[a;900]$bufferResize[a;100]$bufferAlloc[b;800]$bufferLength[b]")).toBe(
       "800",
     )
@@ -149,7 +145,6 @@ describe("round 4 core: pending detached code (4)", () => {
     const resources = new Resources()
     expect(() => exec("$loop[10;$async[$wait[20ms]]]", { resources })).toThrow("too much code waiting")
     await waitFor(() => resources.pending === 0)
-    // once they are done there is room again
     await exec("$loop[2;$async[$wait[1ms]]]$wait[1ms]", { resources })
     await waitFor(() => resources.pending === 0)
   })
@@ -195,7 +190,6 @@ describe("round 4 core: regex time (6, 10)", () => {
     const [r, ms] = timed(() => regexReplace(text, ".".repeat(1999), "g", "x"))
     expect(String(r)).toContain("took more than")
     expect(ms).toBeLessThan(1000)
-    // short work stays on the main thread and still works
     expect(regexReplace("abc", "b", "g", "x")).toBe("axc")
   })
 
@@ -251,7 +245,6 @@ describe("round 4 core: equality (9)", () => {
     expect(
       exec('$let[a;$array[a;b;a;2;2]]$arrayPushJSON[a;"2";true;"true";null;""]$arrayUnique[a;b]$arrayJoin[b;|]'),
     ).toBe("a|b|2|true|")
-    // texts that spell one number but differ are not equal to each other
     expect(exec("$let[a;$array[1.0;1.00]]$arrayUnique[a;b]$arrayLength[b]")).toBe("2")
   })
 })
@@ -263,7 +256,6 @@ describe("round 4 core: replacement size (11)", () => {
       "$replace[$repeat[a;10000];a;$repeat[b;20000]]",
       "$advancedReplace[$repeat[a;10000];a;$repeat[$&;20000]]",
       "$replaceRegex[$repeat[a;100000];a;g;$']",
-      // in the regex worker
       "$replaceRegex[$repeat[ab;10000];a+;g;$repeat[$&;2000]]",
     ]) {
       const [r, ms] = timed(() => exec(source))
@@ -286,7 +278,6 @@ describe("round 4 core: replacement size (11)", () => {
       const flags = typeof pattern === "string" ? "g" : pattern.flags
       expect(regexReplace(text, source, flags, replacement)).toBe(expected)
     }
-    // with an amount the replacement is literal, as before
     expect(exec("$replaceRegex[aaa;a;g;$&!;2]")).toBe("$&!$&!a")
     expect(exec("$replace[aaa;a;$&;2]")).toBe("$&$&a")
     expect(exec("$advancedReplace[abc;b;[$&]]")).toBe("a[b]c")

@@ -112,14 +112,12 @@ const callLocal = (ctx: Ctx, name: string, values: readonly Value[], strict: boo
   if (ctx.depth >= ctx.limits.maxDepth) throw new DefeatError(`Call depth limit of ${ctx.limits.maxDepth} exceeded`)
   const outer = ctx.scope
   ctx.scope = fn.scope.child()
-  // parameters belong to the call, even when the defining scope has a variable of the same name
   for (const [i, p] of fn.params.entries()) ctx.scope.local(p, values[i] ?? null)
   ctx.depth++
   const restore = () => {
     ctx.scope = outer
     ctx.depth--
   }
-  // an error must not leave the caller in the function's scope: a $try around the call goes on there
   let r: MaybePromise<Result>
   try {
     r = fn.body(ctx)
@@ -168,9 +166,7 @@ const bar = (
   ends: string[],
 ) => {
   const [fillStart = "", fillEnd = "", emptyStart = "", emptyEnd = ""] = ends
-  // the whole bar is built in one step: its size counts, not only its length in cells
   sized("$bar", len * Math.max(fill.length, empty.length, 1))
-  // a max of 0 or less is full as soon as there is anything, instead of 0/0
   const ratio = max > 0 ? Math.min(Math.max(current, 0), max) / max : current > 0 ? 1 : 0
   let full = Math[round ? "round" : "trunc"](ratio * len)
   let rest = len - full
@@ -331,7 +327,6 @@ export default defineModule({
       name: "$async",
       args: [arg.lazy()],
       run: (ctx, body) => {
-        // counted until it ends: a loop of $async around a long $wait would otherwise pile up contexts
         const release = ctx.resources.hold("$async")
         const forked = ctx.fork({ shareSteps: true })
         Promise.resolve()

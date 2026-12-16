@@ -23,14 +23,12 @@ const setPath = (v: Value | undefined, keys: string[], value: Value | undefined)
   const [key, ...rest] = keys as [string, ...string[]]
   const next = rest.length ? setPath(child(v, key), rest, value) : value
   if (Array.isArray(v) && /^\d+$/.test(key)) {
-    // an index past the end would make a sparse array that later copies fill in, one key can allocate gigabytes
     if (Number(key) > v.length) throw new DefeatError(`Index ${key} is past the end of an array of ${v.length}`)
     const copy = [...v]
     if (next === undefined) copy.splice(Number(key), 1)
     else copy[Number(key)] = next
     return copy
   }
-  // a name on an array would turn the whole array into an object holding only that name
   if (Array.isArray(v)) {
     if (next === undefined) return v as Value
     throw new DefeatError(`"${key}" is not an index of an array`)
@@ -41,11 +39,6 @@ const setPath = (v: Value | undefined, keys: string[], value: Value | undefined)
   return copy
 }
 
-/**
- * The JSON text with every integer too large for a number (snowflakes, 64-bit ids) put in quotes, so
- * it parses to its exact digits instead of a rounded number. Strings in the JSON are left alone, and
- * so is anything that is not a valid JSON number (-0012…): quoting it would make invalid JSON valid.
- */
 export const quoteBigIntegers = (text: string): string => {
   if (!/\d{16}/.test(text)) return text
   let out = ""
@@ -53,7 +46,6 @@ export const quoteBigIntegers = (text: string): string => {
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i)
     if (c === 34) {
-      // skip a string, escapes included
       for (i++; i < text.length && text.charCodeAt(i) !== 34; i++) if (text.charCodeAt(i) === 92) i++
       continue
     }

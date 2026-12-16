@@ -17,7 +17,6 @@ export class Container {
   reply = false
   replyPing = false
   replyTo?: string
-  /** The channel of the message replyTo names ($reply): a reply sent elsewhere drops the reference */
   replyChannel?: string
   channel?: string
   allowedMentions: { parse: AllowedMentionsTypes[]; users?: string[]; roles?: string[] } = {
@@ -45,11 +44,9 @@ export class Container {
     return this.embeds.filter((e) => Object.values(e).some((v) => v !== undefined))
   }
 
-  /** The body to send; `to` is the channel it goes to, when known ($useChannel's otherwise). */
   payload(replyTo?: string, to?: string): (RESTPostAPIChannelMessageJSONBody & Record<string, unknown>) | null {
     if (this.isEmpty()) return null
     const dest = to ?? this.channel
-    // a message can only reply to one in its own channel
     const own = this.replyChannel && dest && dest !== this.replyChannel ? undefined : this.replyTo
     const target = own ?? (this.reply ? replyTo : undefined)
     const body = {
@@ -68,10 +65,8 @@ export class Container {
   }
 }
 
-/** Flags an edit may carry: SuppressEmbeds and IS_COMPONENTS_V2. Ephemeral and silent belong to a new message only. */
 const EDIT_FLAGS = 4 | 32768
 
-/** A message body made fit for an edit: flags Discord refuses on edits (ephemeral, silent) are dropped. */
 export const forEdit = <T extends { flags?: number }>(body: T): T => {
   if (body.flags === undefined) return body
   const flags = body.flags & EDIT_FLAGS

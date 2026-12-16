@@ -19,7 +19,6 @@ import { type DiscordData, discord, outputChannel } from "@/discord/data"
 import { ack, buildOf, callback, type Interaction, listen, send, serial } from "@/discord/interactions"
 import { currentTenant, withTenant } from "@/discord/sandbox"
 
-/** What $collectorID, $collectedCount and $collectorEndReason read, inside a collector's code */
 interface CollectorInfo {
   id: string
   count: number
@@ -47,7 +46,6 @@ const room = (fn: string, ctx: Ctx) => {
 const userOf = (d: { member?: { user?: { id?: string } }; user?: { id?: string }; author?: { id?: string } }) =>
   d.member?.user?.id ?? d.user?.id ?? d.author?.id
 
-/** Posts a script's output and what its container built to a channel, as a command's output is sent. */
 const post = async (client: DefeatClient, channel: string | undefined, container: Container, output: Result) => {
   if (output !== null && !(output instanceof Signal)) {
     const text = stringify(output)
@@ -59,7 +57,6 @@ const post = async (client: DefeatClient, channel: string | undefined, container
   await client.rest.request<APIMessage>("POST", `/channels/${target}/messages`, payload, undefined, container.files)
 }
 
-/** Acknowledges a click nothing answered yet, so it never shows as failed. */
 const settle = (client: DefeatClient, i: Interaction) =>
   serial(i, async () => {
     if (ack(i).replied || ack(i).deferred) return
@@ -67,7 +64,6 @@ const settle = (client: DefeatClient, i: Interaction) =>
     ack(i).deferred = true
   })
 
-/** Answers a component interaction with what the code built, or acknowledges it so the click never "fails". */
 const answer = async (ctx: Ctx, i: Interaction, output: Result) => {
   const data = discord(ctx)
   if (output !== null && !(output instanceof Signal)) {
@@ -81,18 +77,10 @@ const answer = async (ctx: Ctx, i: Interaction, output: Result) => {
 interface Kind<T> {
   fn: string
   event: string
-  /** Whether an event is one this collector watches, before its filter */
   watches: (d: T) => boolean
-  /** The run data its code sees for one event */
   data: (d: T) => Partial<DiscordData>
-  /** Sends what the code built for one event */
   deliver: (ctx: Ctx, d: T, output: Result) => Promise<void>
-  /** After the code failed for an event: what still has to be sent (a click's acknowledgement) */
   failed?: (ctx: Ctx, d: T) => Promise<void>
-  /**
-   * Whether events are handled at once rather than one after another: each click must be answered
-   * within 3 seconds, so one slow click must not hold up the next
-   */
   concurrent?: boolean
 }
 
@@ -104,11 +92,6 @@ interface Options {
   end?: Lazy
 }
 
-/**
- * Runs `code` for every matching event until the time is up or `max` events were collected, then `end`
- * once. The code runs detached, like a timer: on the variables where the collector was made, each event
- * with its own step budget, as the same guild under sandbox. destroy() stops it without its end code.
- */
 const collect = <T>(ctx: Ctx, kind: Kind<T>, o: Options, endChannel?: string): string => {
   room(kind.fn, ctx)
   const ms = duration(kind.fn, o.time)
@@ -131,7 +114,6 @@ const collect = <T>(ctx: Ctx, kind: Kind<T>, o: Options, endChannel?: string): s
     clearTimeout(timer)
     resources.all.delete(timer)
     resources.collectors.delete(state.id)
-    // no reason: the owner is going away (destroy), and nothing more of the script may run
     if (!reason || !o.end) return
     state.reason = reason
     const end = o.end
@@ -147,11 +129,9 @@ const collect = <T>(ctx: Ctx, kind: Kind<T>, o: Options, endChannel?: string): s
     const forked = ctx.fork({ scope, data: runData(kind.data(d)) })
     try {
       if (o.filter && (await o.filter(forked)) !== true) return
-      // the limit may have been reached by another event while this one's filter ran
       if (finished || (o.max !== undefined && state.count >= o.max)) return
       state.count++
       const last = o.max !== undefined && state.count >= o.max
-      // the limit is reached: no event after this one is taken, even while this one still runs
       if (last) stopListening()
       try {
         let output: Result
@@ -183,7 +163,6 @@ const collect = <T>(ctx: Ctx, kind: Kind<T>, o: Options, endChannel?: string): s
 
 const NAV = ["first", "prev", "next", "last"] as const
 
-/** The paginator's row: first, previous, the page number, next, last. */
 const navRow = (token: string, page: number, pages: number, disabled = false) => {
   const button = (id: string, label: string, off: boolean) => ({
     type: 2,
@@ -260,7 +239,6 @@ export default defineModule({
           {
             fn: "$createMessageCollector",
             event: "MESSAGE_CREATE",
-            // never its own messages: what the code sends must not be collected again
             watches: (m) =>
               m.channel_id === channel &&
               m.author?.id !== client.user?.id &&
@@ -296,12 +274,10 @@ export default defineModule({
       run: async (ctx, time, pages) => {
         if (!pages.length) throw new DefeatError("$paginate needs at least one page")
         const ms = duration("$paginate", time)
-        // checked before anything is sent: a full paginator would otherwise leave buttons nobody answers
         if (pages.length > 1) room("$paginate", ctx)
         const data = discord(ctx)
         const { client } = data
         const own = data.interaction as Interaction | undefined
-        // only whoever ran the command turns the pages; without one (an event), anyone may
         const owner = own ? userOf(own) : data.message?.author?.id
         const token = crypto.randomUUID().replaceAll("-", "").slice(0, 20)
         const tenant = currentTenant()
@@ -310,7 +286,6 @@ export default defineModule({
         const startedAt = Date.now()
         let shown: unknown[] = []
 
-        /** One page, built by its code on a fresh container, with the paginator's row added */
         const render = async (page: number, extra: Partial<DiscordData>) => {
           const container = new Container()
           const forked = ctx.fork({ scope, data: { ...ctx.data, container, ...extra } as Record<string, unknown> })
@@ -326,7 +301,6 @@ export default defineModule({
         }
 
         const first = await render(0, {})
-        // $ephemeral before $paginate: the reply is still the command's own, and stays private
         if (own) first.flags |= data.container.flags & 64
         let sent: APIMessage | undefined
         if (own) {
@@ -350,7 +324,6 @@ export default defineModule({
               first.files,
             )
         }
-        // the client was destroyed while the first page was sent: nothing may be left running
         if (pages.length === 1 || ctx.cancelled) return
 
         const resources = ctx.resources
@@ -358,7 +331,6 @@ export default defineModule({
         let last: { i: Interaction; at: number } | undefined
         const id = newId("page")
         let finished = false
-        /** The click being handled: the buttons go grey only once it has been answered */
         let busy: Promise<unknown> = Promise.resolve()
         const finish = (disable = true) => {
           if (finished) return
@@ -372,8 +344,6 @@ export default defineModule({
             const components = shown.map((row, n) =>
               n === shown.length - 1 ? navRow(token, page, pages.length, true) : row,
             )
-            // through the last click's token while it is fresh, else the command's own (an ephemeral
-            // reply can only be edited that way), else as the bot
             const TOKEN_LIFE = 14 * 60_000
             const through = last && Date.now() - last.at < TOKEN_LIFE ? last.i : undefined
             const fresh = through ?? (own && Date.now() - startedAt < TOKEN_LIFE ? own : undefined)
@@ -413,8 +383,6 @@ export default defineModule({
             const built = await render(page, { interaction: i, event: i, channel: i.channel_id })
             const payload = built.payload() ?? { content: "", components: built.components }
             await serial(i, async () => {
-              // something else (an interactionCreate command) answered the click first: its token's
-              // message may be that answer, so the page is edited as the bot
               if (ack(i).replied || ack(i).deferred) {
                 if (sent)
                   await client.rest.request(

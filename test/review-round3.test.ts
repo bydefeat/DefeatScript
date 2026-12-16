@@ -27,7 +27,6 @@ describe("round 3: deep recursion", () => {
 
 describe("round 3: suspected issues", () => {
   test("$wait in a run that is already over fails at once", async () => {
-    // the run's signal can end while an argument is still being worked out, after the call's own step
     const ctx = new Ctx(new Scope(), { maxSteps: 100, maxDepth: 10, signal: AbortSignal.abort() })
     const wait = registry.get("$wait")?.run as (ctx: Ctx, d: string) => Promise<string>
     const started = performance.now()

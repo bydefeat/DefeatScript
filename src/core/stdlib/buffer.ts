@@ -12,10 +12,6 @@ const store = (ctx: Ctx) => {
 
 const get = (ctx: Ctx, name: string) => store(ctx).get(name)
 
-/**
- * Largest buffer (`each`), and most bytes of buffers one run and its $async code hold at once
- * (`total`): without a total, sixty buffers of the largest size are a gigabyte.
- */
 export const bufferLimits = { each: 16_777_216, total: 67_108_864 }
 
 const sized = (bytes: number) => {
@@ -24,7 +20,6 @@ const sized = (bytes: number) => {
   return bytes
 }
 
-/** Stores a new buffer of `bytes` under `key`, the one it replaces given back first. */
 const put = (ctx: Ctx, name: string, key: string, bytes: number, from?: Uint8Array) => {
   const map = store(ctx)
   const old = map.get(key)?.length ?? 0

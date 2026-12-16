@@ -77,7 +77,6 @@ export default defineModule({
       name: "$separateBigint",
       args: [arg.string(), arg.string().optional()],
       run: (_ctx, n, sep) => {
-        // reading and formatting a number of millions of digits takes seconds, in one step
         if (n.length > MAX_BIGINT_DIGITS)
           throw new DefeatError(`$separateBigint: a number of ${n.length} digits is too large`)
         let big: bigint

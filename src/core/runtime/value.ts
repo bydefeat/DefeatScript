@@ -4,32 +4,17 @@ import { DefeatError } from "@/core/syntax/ast"
 export type Value = string | number | boolean | bigint | null | readonly Value[] | { readonly [key: string]: Value }
 
 export interface JSONOptions {
-  /** Indentation, as JSON.stringify's `space` */
   space?: string | number
-  /** Longest text it may build, in characters: past it, a DefeatError instead of the text */
   max?: number
-  /** NaN and Infinity as their text in quotes ("text"), or as null like JSON.stringify ("null", the default) */
   nonFinite?: "null" | "text"
 }
 
-/** Characters JSON must escape: quote, backslash, control characters and lone surrogates */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what JSON escapes
 const ESCAPED = /["\\\u0000-\u001f\ud800-\udfff]/
-/** Length of a text written as a JSON string */
 const quoted = (s: string) => (ESCAPED.test(s) ? JSON.stringify(s).length : s.length + 2)
-/** Arrays and objects with at least this much text are measured once however often they occur */
 const MEMO = 256
-/** Nesting from which toJSON looks for cycles */
 const DEEP = 1000
 
-/**
- * JSON.stringify, with bigints as their digits in quotes, that refuses with a DefeatError, before
- * building anything, a text over `max` characters. A value can hold the same array many times over
- * (each level of `$array[$get[x];$get[x]]` doubles it), or one long text a million times, so its text
- * can be far larger than the value in memory. The exact length is worked out first, each array and
- * object measured once however often it occurs, stopping as soon as it passes `max`; only then does
- * JSON.stringify write it.
- */
 export function toJSON(value: unknown, options: JSONOptions = {}): string | undefined {
   const max = options.max ?? MAX_STRING
   const space = options.space
@@ -40,18 +25,13 @@ export function toJSON(value: unknown, options: JSONOptions = {}): string | unde
         ? space.slice(0, 10)
         : ""
   const textual = options.nonFinite === "text"
-  /** whether JSON.stringify needs the replacer (bigints, or NaN and Infinity as text) */
   let special = false
-  // the length of each array and object of some size, by its indentation level (one number without a
-  // gap): small ones are measured again where they occur, which keeps common data fast
   const done = new Map<object, number | number[]>()
-  // only nesting this deep is checked for cycles, which plain data never has
   const open = new Set<object>()
   const over = (n: number) => {
     if (n > max) throw new DefeatError(`JSON text is over the limit of ${max} characters`)
   }
 
-  /** The length of v's JSON text, or -1 where JSON.stringify leaves it out (undefined, functions) */
   const measure = (v: unknown, key: string | number, level: number): number => {
     if (v !== null && typeof v === "object" && typeof (v as { toJSON?: unknown }).toJSON === "function")
       v = (v as { toJSON: (key: string) => unknown }).toJSON(String(key))
@@ -84,7 +64,6 @@ export function toJSON(value: unknown, options: JSONOptions = {}): string | unde
       if (open.has(v)) throw new TypeError("Converting circular structure to JSON")
       open.add(v)
     }
-    // each item: its separator (a comma, and a newline and indentation with a gap), then itself
     const each = 1 + (gap ? 1 + gap.length * (level + 1) : 0)
     let length = 1 + (gap ? 1 + gap.length * level : 0)
     let items = 0
@@ -104,7 +83,6 @@ export function toJSON(value: unknown, options: JSONOptions = {}): string | unde
         over(length)
       }
     }
-    // [] or {} when empty
     if (!items) length = 2
     if (deep) open.delete(v)
     if (length >= MEMO)
@@ -145,13 +123,8 @@ export function truthy(v: Value | undefined): boolean {
   return !(v === false || v === "false" || v === null || v === undefined || v === "" || v === 0)
 }
 
-/** Decimal notation only: no hex, binary or octal prefixes, no empty text */
 const DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$|^[+-]?Infinity$/
 
-/**
- * The number a text spells in decimal (" 1.50", "007", "+5", "1e3"), or undefined when it is not one.
- * "0x10" and "0b10000" are not 16: they spell it in another base.
- */
 export const numeric = (s: string): number | undefined => {
   const t = s.trim()
   return DECIMAL.test(t) ? Number(t) : undefined
@@ -159,16 +132,11 @@ export const numeric = (s: string): number | undefined => {
 
 export function looseEquals(a: Value, b: Value): boolean {
   if (typeof a === typeof b && (typeof a !== "object" || a === null)) return a === b
-  // a number literal and the same text read back from a variable are one value: 1.50 == "1.50"
   if (typeof a === "number" && typeof b === "string") return numeric(b) === a
   if (typeof a === "string" && typeof b === "number") return numeric(a) === b
   return stringify(a) === stringify(b)
 }
 
-/**
- * looseEquals(item, v) for many items: stringifies v once, and refuses past `max` characters of item
- * text in all, so an array of a million references to one big object cannot take minutes.
- */
 export function looseMatcher(v: Value, max = MAX_STRING): (item: Value) => boolean {
   let text: string | undefined
   let budget = max
@@ -181,7 +149,6 @@ export function looseMatcher(v: Value, max = MAX_STRING): (item: Value) => boole
     if (typeof x !== "object" || x === null) return stringify(x) === text
     let form = forms.get(x)
     if (form === undefined) {
-      // only arrays and objects are written out to be compared
       form = stringify(x)
       budget -= form.length
       if (budget < 0) throw new DefeatError(`Comparing array items as text over the limit of ${max} characters`)
@@ -191,19 +158,11 @@ export function looseMatcher(v: Value, max = MAX_STRING): (item: Value) => boole
   }
 }
 
-/**
- * The items no earlier kept item is looseEquals to, in order: what $arrayIncludes would call new.
- * looseEquals compares a number with a text by the number the text spells, and everything else by its
- * text (stringify), so each kind of comparison has its own set.
- */
 export function uniqueItems(items: readonly Value[], max = MAX_STRING): Value[] {
   const strings = new Set<string>()
   const numbers = new Set<number>()
-  /** numbers the kept texts spell */
   const spelled = new Set<number>()
-  /** stringify of kept numbers */
   const numberForms = new Set<string>()
-  /** stringify of kept items that are neither numbers nor texts */
   const otherForms = new Set<string>()
   const forms = new Map<object, string>()
   let budget = max
@@ -235,7 +194,6 @@ export function uniqueItems(items: readonly Value[], max = MAX_STRING): Value[] 
   return out
 }
 
-/** Items stringified and joined with `sep`, refusing as soon as the text passes `max` characters. */
 export function joinBounded(items: readonly Value[], sep: string, max = MAX_STRING): string {
   const parts: string[] = []
   let length = 0

@@ -5,13 +5,9 @@ import { Readable } from "node:stream"
 import zlib from "node:zlib"
 import { DefeatError } from "@/core/syntax/ast"
 
-/** What scripts may reach over the network. */
 export interface NetPolicy {
-  /** Allow loopback, private, link-local and other non-public addresses (cloud metadata, the host's own services). */
   allowPrivate: boolean
-  /** Largest response body a script may read, in bytes. */
   maxBytes: number
-  /** How long one request may take, in milliseconds. */
   timeout: number
 }
 
@@ -22,23 +18,22 @@ const v4 = (ip: string): number[] => ip.split(".").map(Number)
 const privateV4 = (ip: string): boolean => {
   const [a = 0, b = 0, c = 0] = v4(ip)
   return (
-    a === 0 || // "this" network
+    a === 0 ||
     a === 10 ||
     a === 127 ||
-    (a === 100 && b >= 64 && b <= 127) || // carrier-grade NAT
-    (a === 169 && b === 254) || // link-local, cloud metadata (169.254.169.254)
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 0 && c === 0) ||
-    (a === 192 && b === 0 && c === 2) || // documentation
+    (a === 192 && b === 0 && c === 2) ||
     (a === 192 && b === 168) ||
-    (a === 198 && (b === 18 || b === 19)) || // benchmarking
+    (a === 198 && (b === 18 || b === 19)) ||
     (a === 198 && b === 51 && c === 100) ||
     (a === 203 && b === 0 && c === 113) ||
-    a >= 224 // multicast, reserved, broadcast
+    a >= 224
   )
 }
 
-/** The 8 groups of an IPv6 address, an embedded IPv4 tail expanded into the last two. */
 const groups = (ip: string): number[] => {
   let text = ip.toLowerCase().split("%")[0] as string
   const tail = text.match(/(\d+\.\d+\.\d+\.\d+)$/)
@@ -57,22 +52,21 @@ const privateV6 = (ip: string): boolean => {
   const g = groups(ip)
   const [g0 = 0, g1 = 0, , , , g5 = 0, g6 = 0, g7 = 0] = g
   const embedded = () => `${g6 >> 8}.${g6 & 255}.${g7 >> 8}.${g7 & 255}`
-  if (g.slice(0, 7).every((x) => x === 0)) return g7 <= 1 // :: and ::1
-  if (g.slice(0, 5).every((x) => x === 0) && (g5 === 0xffff || g5 === 0)) return privateV4(embedded()) // ::ffff:a.b.c.d
-  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g5 === 0) return privateV4(embedded()) // ::ffff:0:a.b.c.d
-  if (g0 === 0x64 && g1 === 0xff9b && g[2] === 1) return true // local-use NAT64 (64:ff9b:1::/48)
-  if (g0 === 0x64 && g1 === 0xff9b) return privateV4(embedded()) // NAT64
-  if (g0 === 0x2002) return privateV4(`${g1 >> 8}.${g1 & 255}.${(g[2] ?? 0) >> 8}.${(g[2] ?? 0) & 255}`) // 6to4
+  if (g.slice(0, 7).every((x) => x === 0)) return g7 <= 1
+  if (g.slice(0, 5).every((x) => x === 0) && (g5 === 0xffff || g5 === 0)) return privateV4(embedded())
+  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g5 === 0) return privateV4(embedded())
+  if (g0 === 0x64 && g1 === 0xff9b && g[2] === 1) return true
+  if (g0 === 0x64 && g1 === 0xff9b) return privateV4(embedded())
+  if (g0 === 0x2002) return privateV4(`${g1 >> 8}.${g1 & 255}.${(g[2] ?? 0) >> 8}.${(g[2] ?? 0) & 255}`)
   return (
-    (g0 & 0xfe00) === 0xfc00 || // unique local
-    (g0 & 0xffc0) === 0xfe80 || // link-local
-    (g0 & 0xffc0) === 0xfec0 || // site-local (deprecated, still routed internally)
-    (g0 & 0xff00) === 0xff00 || // multicast
-    (g0 === 0x2001 && g1 === 0xdb8) // documentation
+    (g0 & 0xfe00) === 0xfc00 ||
+    (g0 & 0xffc0) === 0xfe80 ||
+    (g0 & 0xffc0) === 0xfec0 ||
+    (g0 & 0xff00) === 0xff00 ||
+    (g0 === 0x2001 && g1 === 0xdb8)
   )
 }
 
-/** Whether an IP address is anything but a public unicast address. */
 export const isPrivateAddress = (ip: string): boolean => {
   const kind = isIP(ip)
   if (kind === 4) return privateV4(ip)
@@ -80,13 +74,11 @@ export const isPrivateAddress = (ip: string): boolean => {
   return true
 }
 
-/** How host names are resolved; replaced in tests. */
 export const resolver = {
   lookup: async (host: string): Promise<{ address: string; family: number }[]> =>
     lookup(host, { all: true, verbatim: true }),
 }
 
-/** Rejects once signal aborts, so a hung resolver cannot outlast the request's timeout. */
 const abortable = <T>(p: Promise<T>, signal?: AbortSignal): Promise<T> => {
   if (!signal) return p
   if (signal.aborted) return Promise.reject(signal.reason)
@@ -99,7 +91,6 @@ const abortable = <T>(p: Promise<T>, signal?: AbortSignal): Promise<T> => {
 
 interface Checked {
   url: URL
-  /** The public address the host name resolved to, when it was resolved */
   address?: { address: string; family: number }
 }
 
@@ -129,7 +120,6 @@ async function check(
     addresses = await abortable(resolver.lookup(host), signal)
   } catch (e) {
     if (signal?.aborted) throw e
-    // not a DefeatError: a host that does not resolve is down, not refused by the policy
     throw new Error(`Could not resolve ${host}`)
   }
   if (!addresses.length || addresses.some((a) => isPrivateAddress(a.address)))
@@ -137,14 +127,6 @@ async function check(
   return { url, address: addresses[0] }
 }
 
-/**
- * Parses a URL a script asked for and checks it against the policy: only the given protocols, and
- * unless private addresses are allowed, every address the host name resolves to must be public.
- * guardedFetch connects plain http to the very address checked here, so a host that changes its
- * answer in between (DNS rebinding) cannot reach an internal http service such as cloud metadata;
- * over https a rebound host fails certificate validation. $ws resolves again, so it takes plain ws:
- * only to IP addresses.
- */
 export async function checkUrl(
   text: string,
   policy: NetPolicy,
@@ -154,7 +136,6 @@ export async function checkUrl(
   return (await check(text, policy, protocols, signal)).url
 }
 
-/** An HTTP proxy from the environment resolves host names itself: pinning an address would bypass it. */
 const proxied = () => {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
   return !!(env.HTTP_PROXY || env.http_proxy || env.ALL_PROXY || env.all_proxy)
@@ -167,10 +148,6 @@ const DECODERS: Record<string, () => NodeJS.ReadWriteStream> = {
   br: () => zlib.createBrotliDecompress(),
 }
 
-/**
- * fetch() over plain http to one given address, whatever the host name resolves to now. The request
- * keeps its Host header, and the response comes back as fetch would give it, decompressed.
- */
 export async function pinnedHttp(
   url: URL,
   address: { address: string; family: number },
@@ -178,7 +155,6 @@ export async function pinnedHttp(
   signal?: AbortSignal,
 ): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase()
-  // a Request turns any body fetch takes (text, form data, bytes) into bytes and its Content-Type
   const normalized =
     init.body === undefined || init.body === null
       ? undefined
@@ -186,10 +162,7 @@ export async function pinnedHttp(
   const headers = new Headers(normalized?.headers ?? init.headers)
   const blob = normalized ? await normalized.blob() : undefined
   const body = blob ? new Uint8Array(await blob.arrayBuffer()) : undefined
-  // Bun keeps a body's default Content-Type on the blob, not on the Request's headers
   if (blob?.type && !headers.has("content-type")) headers.set("content-type", blob.type)
-  // framing is ours to set: a script's Transfer-Encoding or Content-Length next to the real body
-  // would make a request that one server reads as two
   for (const name of ["transfer-encoding", "content-length", "connection", "upgrade", "te", "trailer"])
     headers.delete(name)
   if (body) headers.set("content-length", String(body.length))
@@ -203,7 +176,6 @@ export async function pinnedHttp(
         method,
         headers: Object.fromEntries(headers),
         signal,
-        // no pooled sockets: the pool is keyed by host and port, and could hand over a connection to another address
         agent: false,
         lookup: ((_host, options, done) =>
           options?.all
@@ -215,7 +187,6 @@ export async function pinnedHttp(
               )) as LookupFunction,
       },
       (res) => {
-        // runs in node:http's event, not in this promise: a throw here would crash the process
         try {
           respond(res)
         } catch (e) {
@@ -229,7 +200,6 @@ export async function pinnedHttp(
       for (const [name, value] of Object.entries(res.headers))
         for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) out.append(name, v)
       const status = res.statusCode ?? 502
-      // fetch's Response takes 200-599 only; anything else is not a reply this can pass on
       if (status < 200 || status > 599) throw new DefeatError(`Invalid HTTP status ${status} from ${url.host}`)
       const empty = method === "HEAD" || status === 204 || status === 304
       let stream: Readable = res
@@ -254,15 +224,10 @@ export async function pinnedHttp(
   })
 }
 
-/** Headers that carry credentials for one origin: dropped when a redirect leads to another. */
 const CREDENTIALS = ["authorization", "cookie", "proxy-authorization"]
 
 const REDIRECTS = 5
 
-/**
- * fetch() for URLs scripts give: checks every hop of a redirect, not only the first URL, and gives up
- * after the policy's timeout or the caller's signal.
- */
 export async function guardedFetch(
   text: string,
   init: RequestInit,
@@ -280,14 +245,12 @@ export async function guardedFetch(
         : await fetch(target.url, options)
     const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null
     if (!location) return res
-    // the redirect's own body is never read: let its connection go
     await res.body?.cancel().catch(() => {})
     if (hop >= REDIRECTS) throw new DefeatError(`Too many redirects fetching ${text}`)
     const from = target.url
     target = await check(new URL(location, from).href, policy, ["http:", "https:"], combined)
     const headers = new Headers(options.headers)
     if (target.url.origin !== from.origin) for (const name of CREDENTIALS) headers.delete(name)
-    // a 303, or a 301/302 after POST, turns into a GET without a body, like browsers do
     if (
       res.status === 303 ||
       ((res.status === 301 || res.status === 302) && options.method?.toUpperCase() === "POST")
@@ -299,7 +262,6 @@ export async function guardedFetch(
   }
 }
 
-/** A response body, refused once it grows past maxBytes instead of filling memory. */
 export async function readBody(res: Response, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
   const declared = Number(res.headers.get("content-length"))
   if (declared > maxBytes) throw new DefeatError(`Response of ${declared} bytes is over the limit of ${maxBytes}`)

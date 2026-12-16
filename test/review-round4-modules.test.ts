@@ -7,7 +7,6 @@ import message from "@/discord/modules/message"
 import { emojiText } from "@/discord/shared/channel"
 import { start, waitFor } from "@/test/harness"
 
-// the fake gateway's messages come from guild 400, channel 200
 const sandboxed = (code: string) =>
   start([{ name: "t", code }], { sandbox: true }).then(async (s) => {
     s.discord.dispatch("GUILD_CREATE", {
@@ -54,7 +53,6 @@ describe("round 4: fetched channels keep their own guild", () => {
   })
 
   test("a channel listed with another guild's ID is not cached as this guild's", async () => {
-    // the refused delete is a failure ($deleteMessage counts 0), not an error
     const { discord, client } = await sandboxed("$fetchChannels$deleteMessage[778;5555]done")
     discord.routes.set("GET /guilds/400/channels", [
       { id: "778", type: 0, guild_id: "401" },

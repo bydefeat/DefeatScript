@@ -83,7 +83,6 @@ export default defineModule({
     defineFunction({
       name: "$replace",
       args: [arg.string(), arg.string(), arg.string(), arg.number().optional()],
-      // the replacement is taken literally ($& is not the match), and the result's size is checked as it grows
       run: (_ctx, s, match, replacement, amount) => replaceBounded("$replace", s, match, replacement, true, amount),
     }),
     defineFunction({

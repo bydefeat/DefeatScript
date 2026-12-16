@@ -19,7 +19,6 @@ export const messageTarget = (ctx: Ctx, fn: string, channel?: string, id?: strin
 export const findMessage = (ctx: Ctx, fn: string, channel?: string, id?: string): MaybePromise<Message> => {
   const { message, client, interaction } = discord(ctx)
   if (message && (!id || id === message.id)) return message
-  // a component interaction carries the message its component is on
   const own = !message ? (interaction as { message?: Message } | undefined)?.message : undefined
   if (own?.id && (!id || id === own.id) && (!channel || channel === own.channel_id)) return own
   const [c, m] = messageTarget(ctx, fn, channel, id)

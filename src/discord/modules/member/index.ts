@@ -68,10 +68,6 @@ const editRoles = (name: string, edit: (current: string[], given: string[]) => s
     },
   })
 
-/**
- * Adds or removes roles one by one through the member role routes. Unlike reading the member and writing
- * back its whole role list, two commands changing the same member at once cannot undo each other's roles.
- */
 const eachRole = (name: string, method: "PUT" | "DELETE") =>
   defineFunction({
     name,

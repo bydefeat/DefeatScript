@@ -1,9 +1,5 @@
 import { DefeatError } from "@/core"
 
-/**
- * Discord's documented message limits, checked before sending so a script gets an error that names the
- * function's mistake ("embed 1 title is 300 characters, the limit is 256") instead of a bare HTTP 400.
- */
 export const LIMITS = {
   content: 2000,
   embeds: 10,
@@ -22,13 +18,11 @@ export const LIMITS = {
   options: 25,
   optionText: 100,
   placeholder: 150,
-  /** components v2: the text of all text displays together */
   v2Text: 4000,
   modalTitle: 45,
   modalLabel: 45,
   choices: 25,
   choiceText: 100,
-  /** components v2: every component counts, nested ones included */
   v2Components: 40,
 } as const
 
@@ -127,10 +121,6 @@ function checkComponents(components: Component[], v2: boolean): void {
   if (v2 && text > LIMITS.v2Text) over("the text of all text displays together", text, LIMITS.v2Text)
 }
 
-/**
- * Throws a DefeatError naming the first limit a message body breaks, and the function that sends it
- * when given.
- */
 export function checkMessage(
   body: {
     content?: string
@@ -150,7 +140,6 @@ export function checkMessage(
   }
 }
 
-/** Throws a DefeatError naming the function when a text is over its limit (modal titles, labels, choices). */
 export function checkLength(fn: string, what: string, value: string | undefined, max: number): void {
   const n = len(value)
   if (n > max) throw new DefeatError(`${fn}: ${what} is ${n} long, the limit is ${max}`)

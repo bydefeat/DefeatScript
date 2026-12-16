@@ -105,7 +105,6 @@ export const loadMember = async (ctx: Ctx, fn: string, guildId?: string, userId?
   return loaded(client, guild, member as Member)
 }
 
-/** Every member of a guild, read 1000 at a time (needs the Guild Members intent for more than one page). */
 export const listMembers = (client: DefeatClient, guild: string) =>
   paginate<Member>(client.rest, `/guilds/${guild}/members`, 1000, (m) => m.user.id)
 

@@ -5,7 +5,6 @@ import { start, waitFor } from "@/test/harness"
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-// the fake gateway's messages come from guild 400, channel 200
 const sandboxed = (code: string, extra = {}) =>
   start([{ name: "t", code }], { sandbox: true, ...extra }).then(async (s) => {
     s.discord.dispatch("GUILD_CREATE", {
@@ -54,7 +53,6 @@ describe("sandbox", () => {
     const { discord, client } = await sandboxed("$setGlobalVar[coins;5]$setUserVar[xp;9]ok")
     discord.message("!t")
     await waitFor(() => discord.posts.length === 1)
-    // outside the sandbox (the bot owner's view) the values live under the guild's prefix
     expect(await client.baseStore.get("var:global:global:coins")).toBeUndefined()
     expect(await client.baseStore.get("tenant:400:var:global:global:coins")).toBe(5)
     expect(await client.baseStore.get("tenant:400:var:user:300:xp")).toBe(9)
@@ -102,7 +100,7 @@ describe("sandbox", () => {
     }
     expect(await ok("PATCH", "/guilds/400/members/5")).toBe(true)
     expect(await ok("POST", "/channels/200/messages")).toBe(true)
-    expect(await ok("POST", "/channels/9/messages")).toBe(true) // a DM channel
+    expect(await ok("POST", "/channels/9/messages")).toBe(true)
     expect(await ok("POST", "/interactions/1/tok/callback")).toBe(true)
     expect(await ok("PATCH", "/webhooks/1/tok/messages/@original")).toBe(true)
     expect(await ok("GET", "/users/5")).toBe(true)
@@ -195,18 +193,15 @@ describe("sandbox", () => {
         () => true,
         () => false,
       )
-    // a reply or forward may not quote another guild's channel
     expect(await allowed("POST", "/channels/200/messages", { message_reference: { channel_id: "200" } })).toBe(true)
     expect(await allowed("POST", "/channels/200/messages", { message_reference: { channel_id: "201" } })).toBe(false)
     expect(await allowed("POST", "/channels/200/messages", { message_reference: { guild_id: "401" } })).toBe(false)
     expect(await allowed("POST", "/channels/200/messages", { message_reference: { channel_id: "9" } })).toBe(false)
-    // voice moves, stages and follows point at channels of the tenant's own
     expect(await allowed("PATCH", "/guilds/400/members/5", { channel_id: "200" })).toBe(true)
     expect(await allowed("PATCH", "/guilds/400/members/5", { channel_id: "201" })).toBe(false)
     expect(await allowed("POST", "/stage-instances", { channel_id: "200", topic: "x" })).toBe(true)
     expect(await allowed("POST", "/stage-instances", { channel_id: "201", topic: "x" })).toBe(false)
     expect(await allowed("POST", "/channels/200/followers", { webhook_channel_id: "201" })).toBe(false)
-    // a DM channel: send and look, nothing else
     expect(await allowed("POST", "/channels/9/messages", { content: "hi" })).toBe(true)
     expect(await allowed("POST", "/channels/9/typing")).toBe(true)
     expect(await allowed("GET", "/channels/9")).toBe(true)

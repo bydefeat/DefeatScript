@@ -13,13 +13,7 @@ const HASH = 35
 const isIdentStart = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95
 const isIdent = (c: number) => isIdentStart(c) || (c >= 48 && c <= 57)
 
-/**
- * How deeply calls and parentheses may nest. Every later pass (checking, code generation, running) walks
- * the tree recursively, so an absurdly deep script is refused here with a clear error instead of
- * overflowing the stack somewhere further on.
- */
 export const MAX_NESTING = 200
-/** Operators in one condition: `a && b && …` nests one level per operator */
 const MAX_OPERATORS = 1000
 
 export function parse(source: string): Part[] {
@@ -186,7 +180,6 @@ export function parseExpr(parts: Part[], source?: string): Expr {
       if (t?.kind !== "op") break
       const p = PRECEDENCE[t.op]
       if (p === undefined || p <= min) break
-      // a chain of operators nests as deep as it is long, in the parser and when it runs
       if (++operators > MAX_OPERATORS) return fail(`More than ${MAX_OPERATORS} operators in one condition`, t)
       k++
       const right = binary(p)

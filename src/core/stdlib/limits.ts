@@ -1,41 +1,23 @@
 import { DefeatError } from "@/core/syntax/ast"
 
-/**
- * One function call is one step, so a single call must not be able to build something huge:
- * these caps keep one script from freezing or exhausting the whole process.
- */
 export const MAX_STRING = 10_000_000
 export const MAX_ARRAY = 1_000_000
-/** Longest integer text the big integer functions read: about 24 000 decimal digits as hex */
 export const MAX_BIGINT_DIGITS = 20_000
 
-/** `n` when it is a length a function may build, else a DefeatError naming the function. */
 export const sized = (name: string, n: number, max = MAX_STRING): number => {
   if (!Number.isFinite(n)) throw new DefeatError(`${name}: length must be a finite number, got ${n}`)
   if (n > max) throw new DefeatError(`${name}: length ${n} is over the limit of ${max}`)
   return Math.max(0, Math.floor(n))
 }
 
-/** `a` when it may be stored in a variable, else a DefeatError naming the function. */
 export const capped = <T>(name: string, a: T[]): T[] => {
   if (a.length > MAX_ARRAY)
     throw new DefeatError(`${name}: an array of ${a.length} items is over the limit of ${MAX_ARRAY}`)
   return a
 }
 
-/** What boundedReplace throws when the result would pass its limit */
 export const TOO_LONG = "replacement result too long"
 
-/**
- * text.replace(pattern, replacement) (replaceAll for a string pattern), the replacement taken
- * literally when `literal` (else $&, $1, $<name>, $` and $' mean what they mean to replace), only
- * the first `amount` matches replaced when amount is 0 or more (then always literally). Throws an
- * Error with the message TOO_LONG when the result would pass `max` characters: a first pass over the
- * matches adds up the result's length without building anything, so a replacement that would make
- * hundreds of millions of characters is refused before it exists.
- *
- * Self-contained (it uses nothing from outside its own body): the regex worker runs its source text.
- */
 export function boundedReplace(
   text: string,
   pattern: string | RegExp,
@@ -45,8 +27,6 @@ export function boundedReplace(
   max: number,
 ): string {
   const limited = typeof amount === "number" && amount >= 0
-  // how often each part of the replacement occurs, worked out for the first match (the number of
-  // groups is the same for every match): characters taken as they are, $&, $`, $', groups by number and name
   let plain = 0
   let whole = 0
   let before = 0
@@ -110,7 +90,6 @@ export function boundedReplace(
   let count = 0
   const measure = (match: string, ...rest: unknown[]): string => {
     if (limited && ++count > (amount as number)) return ""
-    // (match, p1, ..., pn, offset, text) and then the named groups when the pattern has any
     const hasNames = typeof rest[rest.length - 1] !== "string"
     const at = rest.length - (hasNames ? 3 : 2)
     if (!parsed) parse(at, hasNames)
@@ -143,7 +122,6 @@ export function boundedReplace(
   return run((match) => (!limited || ++replaced <= (amount as number) ? replacement : match))
 }
 
-/** boundedReplace, the size error said as a DefeatError naming `name` */
 export const replaceBounded = (
   name: string,
   text: string,

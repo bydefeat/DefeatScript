@@ -13,7 +13,6 @@ const dm = (discord: Awaited<ReturnType<typeof start>>["discord"], content: stri
     author: { id: user, username: `u${user}` },
   })
 
-/** A store whose every call resolves later, like a network database. */
 const slowStore = (): Store => {
   const inner = memoryStore()
   const later = <T>(fn: () => T) => new Promise<T>((r) => setTimeout(() => r(fn()), 5))
@@ -116,13 +115,11 @@ describe("message limits", () => {
     expect(() =>
       checkMessage({ components: [{ type: 1, components: [{ type: 2, custom_id: "c".repeat(101) }] }] }),
     ).toThrow("component 1.1 custom ID")
-    // components v2 count every component, not rows
     const v2 = Array.from({ length: 8 }, () => ({ type: 10, content: "x" }))
     expect(() => checkMessage({ components: v2, flags: 32768 })).not.toThrow()
     expect(() => checkMessage({ components: [...v2, ...v2, ...v2, ...v2, ...v2, v2[0]], flags: 32768 })).toThrow(
       "component count is 41",
     )
-    // emoji count as one character each, as Discord counts them
     expect(() => checkMessage({ content: "😀".repeat(2000) })).not.toThrow()
   })
 
@@ -175,7 +172,6 @@ describe("regex safety", () => {
     expect(await go("$replaceRegex[2024-01-02 and 2025-03-04;([0-9]+)-([0-9]+)-([0-9]+);g;$3/$2/$1]")).toBe(
       "02/01/2024 and 04/03/2025",
     )
-    // the heuristic missed these: they are stopped by the time limit now, whatever their shape
     for (const pattern of ["(a+)+b", "(a|a)*b", "(a|aa)+b", "(a+){10}b", `${"[a-z]*".repeat(9)}x`]) {
       const started = performance.now()
       await expect(Promise.resolve().then(() => go(`$replaceRegex[${"a".repeat(40)}!;${pattern};;x]`))).rejects.toThrow(
@@ -183,7 +179,6 @@ describe("regex safety", () => {
       )
       expect(performance.now() - started).toBeLessThan(1500)
     }
-    // the worker that was stopped is replaced: later patterns still run
     expect(await go(`$replaceRegex[${"a".repeat(40)}b;a+b;;x]`)).toBe("x")
     await expect(Promise.resolve().then(() => go("$replaceRegex[x;(;;y]"))).rejects.toThrow("Invalid regex")
   })

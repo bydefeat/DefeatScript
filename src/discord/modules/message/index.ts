@@ -90,7 +90,6 @@ const TOP_LEVEL = [1, 9, 10, 12, 13, 14, 17]
 const row = (components: Value[]) => ({ type: 1, components })
 const isTop = (v: Value | undefined) => TOP_LEVEL.includes((v as { type?: number } | null)?.type ?? 0)
 
-/** Downloads a message's attachments through the network policy: the URLs may come from a script's JSON. */
 const fetchFiles = (ctx: Ctx, msg: Pick<APIMessage, "attachments">) =>
   Promise.all(
     msg.attachments.map(async (a) => {
@@ -105,7 +104,6 @@ const fetchFiles = (ctx: Ctx, msg: Pick<APIMessage, "attachments">) =>
 
 const loadSnapshot = async (ctx: Ctx, msg: Partial<APIMessage>) => {
   const { container } = discord(ctx)
-  // Components V2 are only read as such with their flag
   if ((msg.flags ?? 0) & 32768) container.flags |= 32768
   container.embeds.push(...(msg.embeds ?? []))
   container.components.push(...(msg.components ?? []))
@@ -114,7 +112,6 @@ const loadSnapshot = async (ctx: Ctx, msg: Partial<APIMessage>) => {
   if (stickers.length) container.extra.sticker_ids = [...((container.extra.sticker_ids as string[]) ?? []), ...stickers]
 }
 
-/** A custom emoji, or one whole emoji sequence (the v flag's RGI_Emoji, which the type target does not know). */
 const unicodeSets: string = "gv"
 const EMOJI_SEQUENCE = new RegExp(String.raw`<a?:\w+:(\d+)>|\p{RGI_Emoji}`, unicodeSets)
 
@@ -200,7 +197,6 @@ export default defineModule({
       run: (ctx, c, m, sep, returnIds) =>
         then(findMessage(ctx, "$messageEmojis", c, m), (msg) =>
           list(
-            // whole emoji sequences (skin tones, flags, families, keycaps), not their code points
             [...msg.content.matchAll(EMOJI_SEQUENCE)].map((x) => x[returnIds ? 1 : 0]).filter((x): x is string => !!x),
             sep,
           ),
@@ -509,7 +505,6 @@ export default defineModule({
         if (content) container.content = content
         const { message_reference: _, ...body } = container.payload() ?? {}
         const files = container.files
-        // the output channel chosen with $useChannel stays
         resetContainer(ctx)
         return ok(client.rest.request("PATCH", `/channels/${channel}/messages/${id}`, forEdit(body), undefined, files))
       },

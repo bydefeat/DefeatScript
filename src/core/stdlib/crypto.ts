@@ -136,7 +136,6 @@ export default defineModule({
       args: [arg.string(), arg.string().optional()],
       run: async (_ctx, input, encoding) => {
         try {
-          // capped while it inflates: a few hundred KB of zeros would otherwise unpack to a gigabyte
           const bytes = await new Promise<Uint8Array>((resolve, reject) =>
             zlib.inflate(decode(input, encoding || "hex"), { maxOutputLength: MAX_STRING }, (e, out) =>
               e ? reject(e) : resolve(out),

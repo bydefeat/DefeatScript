@@ -13,7 +13,6 @@ export const knownUsers = (client: DefeatClient) => {
   const users = new Map<string, APIUser>()
   for (const g of client.cache.guilds.values())
     for (const m of (g as { members?: { user?: APIUser }[] }).members ?? []) if (m.user) users.set(m.user.id, m.user)
-  // the user cache is shared by every guild: under sandbox only the guild's own members are known
   if (!currentTenant()) for (const [id, u] of client.cache.users) users.set(id, u)
   return users
 }

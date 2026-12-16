@@ -4,7 +4,6 @@ export class Scope {
   private readonly vars = new Map<string, Value>()
 
   readonly parent?: Scope
-  /** Holds only its own locals: a new variable set through it lands in its parent */
   private readonly transparent: boolean
 
   constructor(parent?: Scope, transparent = false) {
@@ -49,15 +48,10 @@ export class Scope {
     target.vars.set(name, value)
   }
 
-  /** Defines a variable in this scope itself, hiding one of the same name further out (parameters). */
   local(name: string, value: Value): void {
     this.vars.set(name, value)
   }
 
-  /**
-   * A scope for one event's parameters (local()), over this one: everything else a handler sets
-   * goes to this scope, as if it ran here, while two events that overlap keep their own parameters.
-   */
   frame(): Scope {
     return new Scope(this, true)
   }

@@ -80,7 +80,6 @@ export const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) :
 export const cdn = (path: string, hash: string | null | undefined, size?: number, ext?: string) =>
   hash ? `${CDN}/${path}/${hash}.${ext || (hash.startsWith("a_") ? "gif" : "png")}?size=${size || 2048}` : null
 
-/** An image argument as a data URI, through loadFile's checks: only http(s) unless allowUnsafe (fetch reads file:// too). */
 export const image = async (ctx: Ctx, url: string | undefined) => (url ? dataURI(ctx, url) : null)
 
 export const parseDate = (text: string | undefined) => {

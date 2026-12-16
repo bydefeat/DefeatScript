@@ -25,7 +25,6 @@ const decode = async (ctx: Ctx, res: Response, forced?: string): Promise<Value> 
   const bytes = await readBody(res, ctx.env.net.maxBytes)
   const text = () => new TextDecoder().decode(bytes)
   const type = res.headers.get("content-type")?.split(";")[0] ?? ""
-  // snowflakes and other 64-bit ids keep their exact digits, as with $jsonParse
   if (forced === "Json" || (!forced && type === "application/json"))
     return JSON.parse(quoteBigIntegers(text())) as Value
   if (forced === "Text") return text()
@@ -88,11 +87,9 @@ export default defineModule({
       run: async (ctx, url, method, variable) => {
         const { headers, body, form, contentType } = http(ctx)
         states.delete(ctx)
-        // fetch refuses these outright; said here, instead of a request that silently returns nothing
         if ((body !== undefined || form !== undefined) && /^(get|head)$/i.test(method))
           throw new DefeatError(`$httpRequest: a ${method.toUpperCase()} request cannot have a body`)
         const started = performance.now()
-        // a URL the policy refuses is an error the script should see (DefeatError), a host that is down is not
         const res = await guardedFetch(
           url,
           { method, headers, body: body ?? form },

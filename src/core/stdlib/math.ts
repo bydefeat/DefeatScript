@@ -12,7 +12,6 @@ const fold = (name: string, fn: (a: number, b: number) => number) =>
     },
   })
 
-/** About 24,000 decimal digits: past this, products and their text take seconds, in one step */
 const BIGINT_HEX = MAX_BIGINT_DIGITS
 
 const bigFold = (name: string, fn: (a: bigint, b: bigint) => bigint) =>

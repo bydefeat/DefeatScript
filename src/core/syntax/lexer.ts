@@ -9,7 +9,6 @@ const QUOTE = 34
 
 type Item = { kind: "char"; ch: string; at: number; escaped: boolean } | { kind: "call"; part: Part }
 
-/** The parts as one stream of characters and calls, which lets quotes and operators span across calls. */
 function items(parts: Part[]): Item[] {
   const out: Item[] = []
   for (const part of parts) {
@@ -92,7 +91,6 @@ export function tokenize(parts: Part[]): Token[] {
       let stop = i + 1
       while (stop < stream.length && !isQuote(stream[stop])) stop++
       if (stop < stream.length) {
-        // a quoted operand: everything up to the closing quote, $calls included, is one string
         const quoted: Part[] = []
         for (let k = i + 1; k < stop; k++) {
           const q = stream[k] as Item

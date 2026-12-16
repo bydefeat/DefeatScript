@@ -7,7 +7,6 @@ import { start, waitFor } from "@/test/harness"
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-/** A Discord stand-in that answers each request with the headers `answer` picks, logging the order. */
 const server = (
   answer: (path: string, n: number) => { status?: number; headers?: Record<string, string>; body?: unknown },
 ) => {
@@ -49,11 +48,10 @@ describe("rate limit buckets", () => {
     }))
     try {
       await rest.request("POST", "/channels/1/a")
-      await rest.request("POST", "/channels/1/b") // exhausts the shared bucket
+      await rest.request("POST", "/channels/1/b")
       const started = Date.now()
-      await rest.request("POST", "/channels/1/a") // another route, same bucket: it waits
+      await rest.request("POST", "/channels/1/a")
       expect(Date.now() - started).toBeGreaterThanOrEqual(60)
-      // the same bucket for another channel is its own
       const other = Date.now()
       await rest.request("POST", "/channels/2/a")
       expect(Date.now() - other).toBeLessThan(60)
@@ -132,7 +130,6 @@ describe("tenant quotas", () => {
     q.request(home)
     q.request(home)
     expect(() => q.request(home)).toThrow(DefeatError)
-    // another guild has its own
     q.request({ guild: "401" })
     expect(q.used(home, "requests")).toBe(2)
   })
@@ -150,17 +147,14 @@ describe("tenant quotas", () => {
   test("stored keys and bytes, with expired keys counted again before refusing", async () => {
     const base = memoryStore()
     const every = Quotas.recountEvery
-    // every refused write counts again here; the default spaces counts out
     Quotas.recountEvery = 0
     const q = new Quotas({ storeKeys: 2, storeBytes: 1000 })
     const store = q.limitStore(base, home)
     await store.set("a", 1)
     await store.set("b", "x", 20)
     await expect(Promise.resolve().then(() => store.set("c", 1))).rejects.toThrow("would store more")
-    // overwriting a key adds none
     await store.set("a", 2)
     await sleep(40)
-    // b expired: counting again makes room
     await store.set("c", 1)
     expect(q.used(home, "storeKeys")).toBe(2)
     await store.delete("c")
@@ -185,7 +179,6 @@ describe("tenant quotas", () => {
     discord.message("!q")
     await waitFor(() => discord.posts.length >= 2)
     await sleep(50)
-    // a and b used the two requests: the reply itself was refused
     expect(discord.posts.map((p) => p.body.content)).toEqual(["a", "b"])
   })
 })

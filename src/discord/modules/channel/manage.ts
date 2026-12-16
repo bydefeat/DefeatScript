@@ -143,11 +143,6 @@ const stageChannel = (ctx: Ctx, id: string) => {
 const setTags = (ctx: Ctx, c: Ch, tags: Partial<Tag>[]) =>
   request<Ch>(ctx, "PATCH", `/channels/${c.id}`, { available_tags: tags })
 
-/**
- * Caches fetched channels of guild g as Discord returned them. A channel's guild_id is never filled in
- * or replaced: the sandbox tells a tenant's channels by it, so a DM or another guild's channel cached as
- * g's would become the tenant's own. A channel that names another guild is not cached.
- */
 const cache = (ctx: Ctx, g: string | undefined, channels: Ch[]) => {
   const { client } = discord(ctx)
   for (const c of channels) {
@@ -493,7 +488,6 @@ export default [
         cache(ctx, g, [c])
         return
       }
-      // the route names the guild: a channel listed there without guild_id is g's
       const channels = await request<Ch[]>(ctx, "GET", `/guilds/${g}/channels`)
       cache(
         ctx,
@@ -510,7 +504,6 @@ export default [
       const c = await channelOf(ctx, "$fetchThreads", id)
       const g = c.guild_id
       if (!g) return
-      // threads listed under g's routes without a guild_id are g's; one naming another guild is skipped
       const own = (threads: Ch[]) => threads.map((t) => (t.guild_id === undefined ? { ...t, guild_id: g } : t))
       if (!archived) {
         const active = await maybe(request<{ threads: Ch[] }>(ctx, "GET", `/guilds/${g}/threads/active`))
@@ -696,11 +689,9 @@ export default [
     run: async (ctx, id, name, code, sep, full) => {
       const cid = contextChannel(ctx, "$transcript", id)
       const messages: APIMessage[] = []
-      // at most MAX_PAGINATED messages, like every paginated list: a huge channel cannot be read forever
       for (let before = ""; messages.length < MAX_PAGINATED; ) {
         const page = await request<APIMessage[]>(ctx, "GET", `/channels/${cid}/messages?limit=100${before}`)
         const last = page.at(-1)
-        // a server that ignores before would hand back the same page forever
         if (!last || `&before=${last.id}` === before) break
         messages.push(...page.slice(0, MAX_PAGINATED - messages.length))
         if (page.length < 100) break

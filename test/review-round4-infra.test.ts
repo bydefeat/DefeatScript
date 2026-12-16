@@ -37,7 +37,6 @@ const home = (discord: Fake) =>
 
 describe("rest", () => {
   test("a burst sent before the bucket is known still waits when the bucket runs out", async () => {
-    // Discord's side: 2 requests per 200 ms, answered with the bucket's headers
     let window = { start: 0, used: 0 }
     let refused = 0
     const s = Bun.serve({
@@ -77,7 +76,6 @@ describe("rest", () => {
 })
 
 describe("quotas", () => {
-  /** The memory store, answering after a tick like a database would */
   const slow = (): Store => {
     const base = memoryStore()
     const later = <T>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 1))
@@ -124,7 +122,6 @@ describe("quotas", () => {
     await waitFor(() => client.cache.raw.guilds.size === 1)
     discord.message("!s")
     await waitFor(() => discord.posts.length === 1)
-    // the third was refused
     expect(discord.posts[0]?.body.content).toBe("2/2")
   })
 
@@ -221,7 +218,6 @@ test("under sandbox, code of an event with no guild or DM (clientReady) sees no 
     [{ type: "clientReady", code: "$let[id;$createMessageCollector[999;;saw $message;5s]]" }],
     { sandbox: true },
   )
-  // a DM channel: a sandboxed script may post there, so seeing the message would show
   discord.routes.set("GET /channels/999", { id: "999", type: 1 })
   await sleep(50)
   discord.dispatch("MESSAGE_CREATE", {

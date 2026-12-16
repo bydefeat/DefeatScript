@@ -20,8 +20,6 @@ export interface CompiledCommand {
 }
 
 export const matchPrefix = (content: string, prefixes: readonly string[], insensitive = false): string | undefined => {
-  // the longest prefix wins, so "!!" is not read as "!" followed by "!", and the match is cut from the
-  // original text by the prefix's own length (lowercasing can change a string's length, e.g. "İ")
   let found: string | undefined
   for (const p of prefixes) {
     if (found !== undefined && p.length <= found.length) continue
