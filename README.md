@@ -241,6 +241,7 @@ The official extensions are:
 
 - [DefeatDB](https://github.com/bydefeat/DefeatDB): SQLite, PostgreSQL, MySQL or MongoDB variables, leaderboards and cooldowns.
 - [DefeatCanvas](https://github.com/bydefeat/DefeatCanvas): images, rank and welcome cards, GIFs.
+- [DefeatMusic](https://github.com/bydefeat/DefeatMusic): music from a Lavalink server, with queues, loops and filters.
 
 The [language server](https://github.com/bydefeat/DefeatLSP) checks and completes their functions too.
 

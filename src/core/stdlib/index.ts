@@ -1,5 +1,6 @@
 import array from "@/core/stdlib/array"
 import buffer from "@/core/stdlib/buffer"
+import color from "@/core/stdlib/color"
 import condition from "@/core/stdlib/condition"
 import control from "@/core/stdlib/control"
 import crypto from "@/core/stdlib/crypto"
@@ -19,6 +20,7 @@ import websocket from "@/core/stdlib/websocket"
 export const stdlib = [
   array,
   buffer,
+  color,
   condition,
   control,
   crypto,

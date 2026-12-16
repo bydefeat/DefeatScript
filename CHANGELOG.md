@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- Colours: `$convertColor` (`$parseColor`), `$isColor`, `$hexToRgb`, `$hexToRgba`, `$hexToHsl`, `$rgbToHex`, `$rgbaToHex`, `$rgbToHsl`, `$hslToHex`, `$hslToRgb`, `$mixColors`, `$lighten`, `$darken` and `$invertColor`. They read Discord colour names, `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `0x` hex, `rgb()`, `rgba()`, `hsl()`, `hsla()` and colour ints, and write `hex`, `hexa`, `rgb`, `rgba`, `hsl`, `int` or `array`. An invalid colour is an error.
+- Embed, container and role colours take the same forms, `rgb()`, `hsl()`, `#rgba` and `#rrggbbaa` included (the alpha is dropped).
+
 ## 1.0.2
 
 - License: GNU LGPL 3.0 or later (was LGPL 2.1). `LICENSE` holds the LGPL 3.0 and `COPYING` the GPL 3.0 it builds on.
