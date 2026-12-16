@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.2.0
+
+- `$else` and `$elseIf` outside `$ifx` are a compile error. Before, `$if[true;a]$else[b]` gave `ab`: outside `$ifx` there is no chain, so `$else` always ran.
+- `$try` and silent calls (`$#func`) no longer catch the step limit or the time limit, so `$try[$while[true;x];caught]` fails instead of carrying on.
+- `$httpRequest` throws on network errors (DNS, refused connection, timeout) instead of returning nothing.
+- Errors from functions name the function and where it was called: `$jsonParse[nope]` fails with `$jsonParse: Invalid JSON (at 1:1)`.
+- Numbers in conditions follow the same rule as numbers in variables: `$if[0x10 == 16]` is false, as `$get[x] == 16` already was for `x` holding `0x10`.
+- `DefeatError` has a `code`. Checker and parser errors set it to `unknown-function`, `unsafe`, `admin`, `arity`, `arg-type`, `unknown-enum`, `syntax`, `unclosed-bracket` or `nesting`; the step and time limits set `limit`.
+- `defeat check --extension <package>` loads an extension's functions through its `definitions()` export, as the language server does. `defeat check` imports `.js` and `.ts` command files, so it runs their top-level code.
+- `$replaceRegex` blocks the bot for at most `regexLimits.perRun` (1000 ms) in total per run, on top of `regexLimits.timeout` per call. Past that it fails.
+- `$encrypt` derives its key with a random salt and writes it in front of the result (`v2:` then hex). `$decrypt` still reads text from older versions.
+- `$cpu`, `$cpuArch`, `$cpuCores`, `$cpuModel`, `$cpuSpeed`, `$nodeVersion`, `$os`, `$osUptime`, `$ram` and `$ramTotal` are `admin`: under `sandbox` they are refused when the code is compiled.
+- `$async`, `$setTimeout` and `$setInterval` code keeps the `$setTimezone`/`$setCalendar` settings and the pending `$httpAddHeader`/`$httpSetBody`/form of the code that started it.
+- `$advancedBar` with a max of 0 is empty (or full when the current value is above 0) instead of full. `$round` with a very large or very negative number of decimals no longer returns `NaN`. `$jsonSet[name;key;value]` creates the object when the variable does not exist yet.
+- Extensions: a function that replaces a built-in or another extension's function is reported through `onError` unless the extension lists its name in the new `overrides`. It still replaces it.
+- Extensions can have a `destroy(client)` hook; `client.destroy()` calls it for every extension whose `setup` ran. Calling `login()` again while logged in returns the same login instead of running `setup` and opening the shards a second time.
+- `login()` resolves even when syncing slash commands fails (the error goes to `onError`), and it fails and disconnects when a shard sends no READY within `loginTimeout` (120 s by default).
+- Gateway close code 4014 names the privileged intents the bot asked for (MessageContent, GuildMembers, GuildPresences) and where to enable them.
+- Gateway commands (presence, voice state, member requests) are queued to stay under Discord's 120 per minute per shard.
+- Members and messages are cached (at most `Cache.maxMembers` = 10 000 and `Cache.maxMessages` = 2 000, least recently seen dropped first), so `$oldMember`, `$oldMessage`, `addedRoles` and `removedRoles` work. `addedRoles`/`removedRoles` are empty when the member was not cached, instead of listing every role. The members of a guild follow joins, updates and leaves instead of staying as GUILD_CREATE sent them.
+- `guildMemberAvailable` fires when a member update arrives for a member that was not cached.
+- The reply of an `interactionCreate` command counts against the guild's sandbox quota.
+- `$awaitMessage` and `$awaitComponent` skip users outside `restrictions`, and `$awaitMessage` skips the bot's own messages, as the collectors do.
+- `$eval[code;true]` allows unsafe functions when `allowUnsafe` is on. A code that does not compile fails with a `DefeatError`.
+- More failed requests are recorded for `$lastError`: `$createScheduledEvent`, `$applicationCommandID`, `$applicationCommandCount`, `$entitlementConsume`, `$pruneMembers`, `$createRole`, the emoji and sticker owner, the bot's own profile functions, and every channel function that answers nothing on failure.
+- Lists without a separator are arrays everywhere. `$memberRoles`, `$memberFlags`, `$memberPerms`, `$platform`, `$roleMembers`, `$userBadges`, `$selectMenuValues`, `$input`, `$commandNames`, `$getMessageReactionUsers` and the other functions that joined with `, ` by default now return an array; pass `, ` to get the old text.
+- `$channelMembers` reads every page of a guild's members instead of the first 1000.
+- `$addTextDisplay` inside a modal no longer marks the next message as Components V2.
+- `$ban`, `$unban`, `$isBanned`, `$dm` and `$setVoiceMute`/`$setVoiceUnmute`/`$setVoiceDeaf`/`$setVoiceUndeaf` use the user of the event when the user is left empty.
+- `$addPermissionOverwrite` drafts live in the run's data, so a draft made in `$async` reaches `$createChannel`.
+- `$deleteGuild` is `admin`. `$leaveGuild[guild?]` leaves a guild without fetching it first; `$guildLeave` stays as its old name.
+- A DELETE that is retried after a network error or a 5xx and then answers 404 counts as done. A `/` in the query string of a request is allowed.
+- Reloading commands on Bun replaces the module of a changed file instead of keeping every version in memory.
+- DAVE (voice encryption) uses the channel being joined when the voice server update comes before the voice state update.
+
 ## 1.1.0
 
 - Colours: `$convertColor` (`$parseColor`), `$isColor`, `$hexToRgb`, `$hexToRgba`, `$hexToHsl`, `$rgbToHex`, `$rgbaToHex`, `$rgbToHsl`, `$hslToHex`, `$hslToRgb`, `$mixColors`, `$lighten`, `$darken` and `$invertColor`. They read Discord colour names, `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `0x` hex, `rgb()`, `rgba()`, `hsl()`, `hsla()` and colour ints, and write `hex`, `hexa`, `rgb`, `rgba`, `hsl`, `int` or `array`. An invalid colour is an error.

@@ -1,5 +1,5 @@
 import { arg, defineFunction, defineModule, type Lazy } from "@/core/define"
-import { type Ctx, Resources } from "@/core/runtime/run"
+import { type Ctx, limitError, onFork, Resources } from "@/core/runtime/run"
 import { DefeatError } from "@/core/syntax/ast"
 
 const UNITS: Record<string, number> = {
@@ -60,6 +60,10 @@ const WORDS: [string, number][] = [
 
 const settings = new WeakMap<Ctx, { timeZone?: string; calendar?: string }>()
 const zone = (ctx: Ctx) => settings.get(ctx) ?? {}
+onFork((from, to) => {
+  const s = settings.get(from)
+  if (s) settings.set(to, s)
+})
 const configure = (ctx: Ctx, patch: { timeZone?: string; calendar?: string }) => {
   settings.set(ctx, { ...zone(ctx), ...patch })
 }
@@ -192,13 +196,13 @@ export default defineModule({
       run: (ctx, duration) =>
         new Promise<string>((resolve, reject) => {
           const signal = ctx.limits.signal
-          if (signal?.aborted || ctx.remaining() <= 0) return reject(new DefeatError("Run aborted"))
+          if (signal?.aborted || ctx.remaining() <= 0) return reject(limitError("Run aborted"))
           const ms = delay(duration)
           const release = ctx.resources.hold("$wait")
           const abort = () => {
             clearTimeout(timer)
             release()
-            reject(new DefeatError("Run aborted"))
+            reject(limitError("Run aborted"))
           }
           const timer = setTimeout(() => {
             signal?.removeEventListener("abort", abort)

@@ -1,8 +1,18 @@
-import type { APIChannel, APIGuild, APIRole, APIUser } from "discord-api-types/v10"
+import type { APIChannel, APIGuild, APIGuildMember, APIMessage, APIRole, APIUser } from "discord-api-types/v10"
 import type { EventName } from "@/discord/events"
 import { currentTenant, type Tenant } from "@/discord/sandbox"
 
 type Id = { id: string }
+type Member = APIGuildMember & { guild_id?: string }
+
+const remember = <V>(map: Map<string, V>, key: string, value: V, cap: number): void => {
+  map.delete(key)
+  map.set(key, value)
+  for (const k of map.keys()) {
+    if (map.size <= cap) break
+    map.delete(k)
+  }
+}
 type CachedGuild = APIGuild & { channels?: APIChannel[]; member_count?: number }
 
 class TenantView<V> implements Map<string, V> {
@@ -81,7 +91,29 @@ export class Cache {
   private readonly presences = new Map<string, Map<string, unknown>>()
   private readonly presenceLists = new WeakMap<Map<string, unknown>, unknown[]>()
   private readonly fetched = new Set<string>()
+  private readonly members = new Map<string, Member>()
+  private readonly messages = new Map<string, APIMessage>()
   static fetchedChannels = 5000
+  static maxMembers = 10_000
+  static maxMessages = 2_000
+
+  member(guild: string, user: string): Member | undefined {
+    return this.members.get(`${guild}:${user}`)
+  }
+
+  private rememberMember(guild: string, member: Member): void {
+    const id = member.user?.id
+    if (id) remember(this.members, `${guild}:${id}`, { ...member, guild_id: guild }, Cache.maxMembers)
+  }
+
+  private guildMembers(guild: CachedGuild): void {
+    const prefix = `${guild.id}:`
+    Object.defineProperty(guild, "members", {
+      get: () => [...this.members].flatMap(([key, m]) => (key.startsWith(prefix) ? [m] : [])),
+      enumerable: true,
+      configurable: true,
+    })
+  }
 
   rememberChannel(channel: APIChannel & { guild_id?: string }): void {
     this.raw.channels.set(channel.id, channel)
@@ -143,6 +175,11 @@ export class Cache {
       }
       case "USER_UPDATE":
         return this.users.get(d.id)
+      case "GUILD_MEMBER_UPDATE":
+        return this.member(d.guild_id as string, (d.user as Id | undefined)?.id ?? "")
+      case "MESSAGE_UPDATE":
+      case "MESSAGE_DELETE":
+        return this.messages.get(d.id)
     }
     return undefined
   }
@@ -175,6 +212,10 @@ export class Cache {
       case "GUILD_STICKERS_UPDATE":
         this.diff(derived, d.guild_id as string, "stickers", d.stickers as Id[], "sticker")
         break
+      case "GUILD_MEMBER_UPDATE":
+        if (!this.member(d.guild_id as string, (d.user as Id | undefined)?.id ?? ""))
+          derived.push(["guildMemberAvailable", data, undefined])
+        break
     }
     return { derived, suppress: false }
   }
@@ -204,8 +245,11 @@ export class Cache {
     switch (event) {
       case "GUILD_CREATE":
       case "GUILD_UPDATE": {
-        const guild = { ...this.raw.guilds.get(d.id), ...(d as unknown as CachedGuild) }
+        const { members, ...fields } = d as unknown as CachedGuild & { members?: Member[] }
+        const guild = { ...this.raw.guilds.get(d.id), ...fields }
         this.raw.guilds.set(d.id, guild)
+        for (const m of members ?? []) this.rememberMember(d.id, m)
+        this.guildMembers(guild)
         this.presenceMap(
           d.id,
           (d.presences as Record<string, unknown>[] | undefined) ??
@@ -222,6 +266,7 @@ export class Cache {
         if (d.unavailable) return
         this.raw.guilds.delete(d.id)
         this.presences.delete(d.id)
+        for (const key of this.members.keys()) if (key.startsWith(`${d.id}:`)) this.members.delete(key)
         for (const [id, c] of this.raw.channels) if (c.guild_id === d.id) this.raw.channels.delete(id)
         return
       case "CHANNEL_CREATE":
@@ -254,18 +299,45 @@ export class Cache {
         guild.roles = role && event !== "GUILD_ROLE_DELETE" ? [...others, role] : others
         return
       }
+      case "GUILD_MEMBER_UPDATE":
+        this.rememberMember(d.guild_id as string, {
+          ...this.member(d.guild_id as string, (d.user as Id | undefined)?.id ?? ""),
+          ...(d as unknown as Member),
+        })
+        return
       case "GUILD_MEMBER_ADD":
       case "GUILD_MEMBER_REMOVE": {
         const guild = this.raw.guilds.get(d.guild_id as string)
         if (guild?.member_count !== undefined) guild.member_count += event === "GUILD_MEMBER_ADD" ? 1 : -1
         const presences = this.presences.get(d.guild_id as string)
         const user = (d.user as Id | undefined)?.id
+        if (event === "GUILD_MEMBER_ADD") this.rememberMember(d.guild_id as string, d as unknown as Member)
+        else this.members.delete(`${d.guild_id}:${user}`)
         if (event === "GUILD_MEMBER_REMOVE" && presences && user && presences.delete(user))
           this.presenceLists.delete(presences)
         return
       }
       case "USER_UPDATE":
         this.users.set(d.id, d as unknown as APIUser)
+        return
+      case "MESSAGE_CREATE":
+      case "MESSAGE_UPDATE": {
+        const message = { ...this.messages.get(d.id), ...(d as unknown as APIMessage) }
+        remember(this.messages, d.id, message, Cache.maxMessages)
+        const guild = d.guild_id as string | undefined
+        if (guild && d.member && message.author)
+          this.rememberMember(guild, {
+            ...this.member(guild, message.author.id),
+            ...(d.member as Member),
+            user: message.author,
+          })
+        return
+      }
+      case "MESSAGE_DELETE":
+        this.messages.delete(d.id)
+        return
+      case "MESSAGE_DELETE_BULK":
+        for (const id of (d.ids as string[] | undefined) ?? []) this.messages.delete(id)
         return
       case "PRESENCE_UPDATE": {
         const map = this.presenceMap(d.guild_id as string)

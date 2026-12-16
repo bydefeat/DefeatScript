@@ -1,6 +1,6 @@
 import type { APIMessage } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, Signal, type Value } from "@/core"
-import { contextChannel, contextGuild, discord, outputChannel } from "@/discord/data"
+import { contextChannel, contextGuild, contextUser, discord, outputChannel } from "@/discord/data"
 import {
   ARCHIVE,
   bit,
@@ -9,7 +9,6 @@ import {
   channelOf,
   enumOf,
   isThread,
-  list,
   maybe,
   ok,
   parseEmoji,
@@ -18,11 +17,15 @@ import {
 } from "@/discord/shared/channel"
 import { request } from "@/discord/shared/guild"
 import { MAX_PAGINATED } from "@/discord/shared/paginate"
-import { plain, snowflakeTime } from "@/discord/views"
+import { list, plain, snowflakeTime } from "@/discord/views"
 
 const perms = enumOf("PermissionFlagsBits")
 const archive = enumOf("ThreadAutoArchiveDuration")
-const pending = new WeakMap<Ctx, { id: string; allow: bigint; deny: bigint }[]>()
+type Overwrites = { id: string; allow: bigint; deny: bigint }[]
+const drafts = (ctx: Ctx): Overwrites => {
+  ctx.data.permissionOverwrites ??= []
+  return ctx.data.permissionOverwrites as Overwrites
+}
 
 const edit = (ctx: Ctx, fn: string, id: string | undefined, body: unknown, reason?: string) =>
   ok(request(ctx, "PATCH", `/channels/${contextChannel(ctx, fn, id)}`, body, reason))
@@ -104,7 +107,15 @@ const voiceState = (name: string, body: unknown) =>
     name,
     args: [arg.string(), arg.string(), arg.string().optional()],
     run: (ctx, guild, user, reason) =>
-      ok(request(ctx, "PATCH", `/guilds/${contextGuild(ctx, name, guild)}/members/${user}`, body, reason)),
+      ok(
+        request(
+          ctx,
+          "PATCH",
+          `/guilds/${contextGuild(ctx, name, guild)}/members/${contextUser(ctx, name, user)}`,
+          body,
+          reason,
+        ),
+      ),
   })
 
 const purge = async (ctx: Ctx, fn: string, id: string, amount: number, keep: (m: APIMessage) => boolean) => {
@@ -164,9 +175,7 @@ export default [
     name: "$addPermissionOverwrite",
     args: [arg.string(), arg.string().rest()],
     run: (ctx, target, raw) => {
-      const list = pending.get(ctx) ?? []
-      list.push({ id: target, ...applyChanges(0n, 0n, raw.map(parseOverwrite)) })
-      pending.set(ctx, list)
+      drafts(ctx).push({ id: target, ...applyChanges(0n, 0n, raw.map(parseOverwrite)) })
     },
   }),
   defineFunction({
@@ -273,13 +282,13 @@ export default [
     run: async (ctx, guild, name, type, topic, parent) => {
       const g = contextGuild(ctx, "$createChannel", guild)
       const roles = await roleIds(ctx, g)
-      const overwrites = (pending.get(ctx) ?? []).map((o) => ({
+      const overwrites = drafts(ctx).map((o) => ({
         id: o.id,
         type: roles.includes(o.id) ? 0 : 1,
         allow: String(o.allow),
         deny: String(o.deny),
       }))
-      pending.delete(ctx)
+      delete ctx.data.permissionOverwrites
       const made = await maybe(
         request<Ch>(ctx, "POST", `/guilds/${g}/channels`, {
           name,

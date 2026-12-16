@@ -179,7 +179,9 @@ async function execute(client: DefeatClient, program: Program, i: Interaction, c
     const output = await client.runScript(program, data as unknown as Record<string, unknown>)
     if (output !== null) {
       data.container.content = output
-      await respond(client, i, data.container)
+      const tenant = client.options.sandbox ? client.tenantOf(data as unknown as Record<string, unknown>) : undefined
+      const reply = () => respond(client, i, data.container)
+      await (tenant ? withTenant(tenant, reply) : reply())
     }
   } catch (e) {
     client.report(e)
@@ -198,6 +200,15 @@ const waitersOf = (client: DefeatClient): Set<Waiter> => {
 }
 
 const STOP = "\u0000stop"
+
+export const userOf = (d: { member?: { user?: { id?: string } }; user?: { id?: string }; author?: { id?: string } }) =>
+  d.member?.user?.id ?? d.user?.id ?? d.author?.id
+
+export const watchesComponent = (client: DefeatClient, i: Interaction, message: string) =>
+  i.type === 3 && i.message?.id === message && client.allowed(userOf(i), i.guild_id ?? undefined)
+
+export const watchesMessage = (client: DefeatClient, m: APIMessage & { guild_id?: string }, channel: string) =>
+  m.channel_id === channel && m.author?.id !== client.user?.id && client.allowed(m.author?.id, m.guild_id ?? undefined)
 
 export function stopWaiting(client: DefeatClient): void {
   for (const w of [...waitersOf(client)]) w(STOP, undefined)

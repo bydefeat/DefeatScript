@@ -10,7 +10,7 @@ describe("statements", () => {
     const code = (n: number) =>
       `$let[n;${n}]$ifx[$if[$get[n] == 1;one $if[true;nested]]$elseIf[$get[n] == 2;two]$elseIf[$get[n] > 1;many]$else[none]]`
     expect([1, 2, 3, 0].map((n) => exec(code(n)))).toEqual(["one nested", "two", "many", "none"])
-    expect(exec("$if[;a;b]$elseIf[true;c]$else[d]")).toBe("bcd")
+    expect(exec("$if[;a;b]")).toBe("b")
   })
 
   test("$switch with $case and default", () => {

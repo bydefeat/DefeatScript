@@ -151,7 +151,9 @@ export default defineModule({
       args: [arg.string(), arg.string()],
       run: async (ctx, user, content) => {
         const { client } = discord(ctx)
-        const channel = await client.rest.request<APIChannel>("POST", "/users/@me/channels", { recipient_id: user })
+        const channel = await client.rest.request<APIChannel>("POST", "/users/@me/channels", {
+          recipient_id: contextUser(ctx, "$dm", user),
+        })
         const sent = await client.rest.request<APIMessage>("POST", `/channels/${channel.id}/messages`, {
           content,
           allowed_mentions: { parse: ["users"] },

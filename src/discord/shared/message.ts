@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer"
 import { readFile } from "node:fs/promises"
 import { extname } from "node:path"
 import type { APIMessage } from "discord-api-types/v10"
-import { type Ctx, DefeatError, guardedFetch, type MaybePromise, readBody, type Value } from "@/core"
+import { type Ctx, DefeatError, guardedFetch, type MaybePromise, readBody } from "@/core"
 import { contextChannel, contextMessageId, discord } from "@/discord/data"
 
 export type Message = APIMessage & { guild_id?: string }
@@ -35,13 +35,8 @@ export const count = async (items: string[], each: (item: string) => Promise<unk
   return n
 }
 
-export const list = (items: Value[], sep?: string): Value => (sep === undefined ? items : items.join(sep))
-
 export const nameOf = (map: Record<string, number>, v: number | undefined) =>
   Object.keys(map).find((k) => map[k] === v) ?? null
-
-export const flagNames = (map: Record<string, number>, bits = 0) =>
-  Object.keys(map).filter((k) => bits & (map[k] as number))
 
 export const emojiText = (e: { id?: string | null; name?: string | null; animated?: boolean } | null | undefined) =>
   e ? (e.id ? `<${e.animated ? "a" : ""}:${e.name}:${e.id}>` : (e.name ?? "")) : null

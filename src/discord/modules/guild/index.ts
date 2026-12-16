@@ -1,10 +1,11 @@
-import type {
-  APIBan,
-  APIChannel,
-  APIGuildPreview,
-  APISoundboardSound,
-  APIStageInstance,
-  APITemplate,
+import {
+  type APIBan,
+  type APIChannel,
+  type APIGuildPreview,
+  type APISoundboardSound,
+  type APIStageInstance,
+  type APITemplate,
+  GuildSystemChannelFlags,
 } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
 import { parseDuration } from "@/core/stdlib/time"
@@ -20,7 +21,6 @@ import {
   InviteProps,
   image,
   indexOf,
-  list,
   nameAt,
   ok,
   type Props,
@@ -34,7 +34,7 @@ import {
   WebhookProps,
 } from "@/discord/shared/guild"
 import { paginate } from "@/discord/shared/paginate"
-import { plain, snowflakeTime } from "@/discord/views"
+import { flagNames, list, plain, snowflakeTime } from "@/discord/views"
 
 const ID = /^\d{16,20}$/
 const LOCALES = [
@@ -86,6 +86,15 @@ const getter = (name: string, get: (g: Guild, ctx: Ctx) => unknown) =>
     args: [arg.string().optional()],
     run: async (ctx, id) => plain((await get(await guildOf(ctx, name, id), ctx)) ?? null),
   })
+
+const leaveGuild = defineFunction({
+  name: "$leaveGuild",
+  description:
+    "Makes the bot leave a guild and returns whether it worked. $guildLeave is the same function under its old name",
+  brackets: false,
+  args: [arg.string().optional()],
+  run: (ctx, id) => ok(request(ctx, "DELETE", `/users/@me/guilds/${contextGuild(ctx, "$leaveGuild", id)}`)),
+})
 
 const separated = (name: string, get: (g: Guild, ctx: Ctx) => unknown[] | Promise<unknown[]>) =>
   defineFunction({
@@ -347,7 +356,6 @@ export default defineModule({
         (await request<{ uses: number }>(ctx, "GET", `/guilds/${g.id}/vanity-url`).catch(failed(null)))?.uses,
     ),
     getter("$guildVerificationLevel", (g) => nameAt("GuildVerificationLevel", g.verification_level)),
-    getter("$guildLeave", (g, ctx) => ok(request(ctx, "DELETE", `/users/@me/guilds/${g.id}`))),
     icon("$guildIcon", "icons", "icon"),
     icon("$guildBanner", "banners", "banner"),
     icon("$guildSplashURL", "splashes", "splash"),
@@ -368,9 +376,7 @@ export default defineModule({
     separated("$guildEmojis", (g) => g.emojis.map((e) => `<${e.animated ? "a" : ""}:${e.name}:${e.id}>`)),
     separated("$guildStickerIDs", (g) => (g.stickers ?? []).map((s) => s.id)),
     separated("$guildFeatures", (g) => g.features),
-    separated("$guildSystemChannelFlags", (g) =>
-      values("GuildSystemChannelFlags").filter((_, i) => g.system_channel_flags & (1 << i)),
-    ),
+    separated("$guildSystemChannelFlags", (g) => flagNames(GuildSystemChannelFlags, g.system_channel_flags)),
     separated("$guildBannedMembers", async (g, ctx) =>
       (await paginate<APIBan>(discord(ctx).client.rest, `/guilds/${g.id}/bans`, 1000, (b) => b.user.id)).map(
         (b) => b.user.id,
@@ -512,8 +518,11 @@ export default defineModule({
         return (await request<{ id: string }>(ctx, "POST", path, body).catch(failed(null)))?.id ?? null
       },
     }),
+    leaveGuild,
+    { ...leaveGuild, name: "$guildLeave" },
     defineFunction({
       name: "$deleteGuild",
+      tier: "admin",
       args: [arg.string()],
       run: (ctx, id) => ok(request(ctx, "DELETE", `/guilds/${id}`)),
     }),

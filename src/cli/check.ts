@@ -1,12 +1,24 @@
 import { readdir, readFile, stat } from "node:fs/promises"
-import { basename, resolve } from "node:path"
+import { createRequire } from "node:module"
+import { basename, isAbsolute, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { type CheckOptions, check, DefeatError, locate, parse, Registry, stdlib } from "@/core"
+import type { Extension } from "@/discord/client"
 import type { Command } from "@/discord/commands/prefix"
 import { events } from "@/discord/events"
 import { builtinModules } from "@/discord/modules"
 
 export const registry = () => new Registry(...stdlib, ...builtinModules)
+
+export async function loadExtension(specifier: string): Promise<Extension> {
+  const path =
+    specifier.startsWith(".") || isAbsolute(specifier)
+      ? resolve(specifier)
+      : createRequire(resolve("package.json")).resolve(specifier)
+  const { definitions } = (await import(pathToFileURL(path).href)) as { definitions?: () => Extension }
+  if (typeof definitions !== "function") throw new Error(`${specifier} has no definitions() export`)
+  return definitions()
+}
 
 const isCommandFile = (f: string) => /\.(m?js|ts|ds)$/.test(f) && !f.endsWith(".d.ts")
 
@@ -67,8 +79,9 @@ export interface Diagnostic extends Position {
   command?: string
 }
 
-export async function checkFiles(targets: string[], options: CheckOptions = {}) {
+export async function checkFiles(targets: string[], options: CheckOptions = {}, extensions: string[] = []) {
   const reg = registry()
+  for (const specifier of extensions) reg.replace(...((await loadExtension(specifier)).functions ?? []))
   const errors: Diagnostic[] = []
   let commands = 0
   const files = await collect(targets)

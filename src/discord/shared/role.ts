@@ -2,14 +2,13 @@ import { type APIRole, PermissionFlagsBits } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import { auditReason, contextGuild, discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import {
   botOutranks,
   cdn,
-  flagNames,
   type Guild,
   hasPerms,
   hex,
-  join,
   listMembers,
   loadGuild,
   type Member,
@@ -21,7 +20,7 @@ import {
   rank,
 } from "@/discord/shared/member"
 import { dataURI } from "@/discord/shared/message"
-import { parseColor, snowflakeTime } from "@/discord/views"
+import { flagNames, list, parseColor, snowflakeTime } from "@/discord/views"
 
 export type Role = APIRole & {
   colors?: { primary_color: number; secondary_color: number | null; tertiary_color: number | null }
@@ -85,13 +84,13 @@ export const roleProps: Record<string, (l: Loaded, sep?: string) => Out> = {
   rawPosition: (l) => l.role.position,
   position: (l) => rank(l.guild, l.role),
   timestamp: (l) => snowflakeTime(l.role.id),
-  permissions: (l, sep) => join(flagNames(PermissionFlagsBits, l.role.permissions), sep),
+  permissions: (l, sep) => list(flagNames(PermissionFlagsBits, l.role.permissions), sep),
   tags: (l, sep) =>
-    join(
+    list(
       Object.keys(l.role.tags ?? {}).map((k) => TAGS[k] ?? k),
       sep,
     ),
-  members: async (l, sep) => join(await holders(l), sep),
+  members: async (l, sep) => list(await holders(l), sep),
   unicodeEmoji: (l) => l.role.unicode_emoji ?? null,
   secondaryColor: (l) => hex(colorOf(l.role, "Secondary")),
   tertiaryColor: (l) => hex(colorOf(l.role, "Tertiary")),
@@ -120,11 +119,11 @@ export const createRole = async (ctx: Ctx, fn: string, g: string, body: unknown,
   const guild = contextGuild(ctx, fn, g)
   const created = await client.rest
     .request<APIRole>("POST", `/guilds/${guild}/roles`, body, auditReason(undefined, ctx))
-    .catch(() => undefined)
+    .catch(failed(undefined))
   if (created && position)
     await client.rest
       .request("PATCH", `/guilds/${guild}/roles`, [{ id: created.id, position }], auditReason(undefined, ctx))
-      .catch(() => undefined)
+      .catch(failed(undefined))
   return created?.id
 }
 

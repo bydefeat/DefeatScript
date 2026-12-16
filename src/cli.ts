@@ -8,7 +8,8 @@ import { migrateFiles } from "@/cli/migrate"
 import { VERSION } from "@/core/version"
 
 const USAGE = `Usage:
-  defeat check [dir|files...] [--unsafe] [--json]
+  defeat check [dir|files...] [--unsafe] [--json] [--extension <package>...]
+    (imports and so runs .js and .ts command files to read their commands)
   defeat migrate <dir|files...> [--write]
   defeat docs [--out file]
   defeat --version`
@@ -17,9 +18,11 @@ const [command, ...argv] = process.argv.slice(2)
 const flags = new Set<string>()
 const positional: string[] = []
 let out: string | undefined
+const extensions: string[] = []
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i] as string
   if (a === "--out") out = argv[++i]
+  else if (a === "--extension") extensions.push(argv[++i] ?? "")
   else if (a.startsWith("--")) flags.add(a)
   else positional.push(a)
 }
@@ -27,9 +30,11 @@ const rel = (path: string) => relative(process.cwd(), path) || path
 
 const main = async () => {
   if (command === "check") {
-    const { files, commands, errors } = await checkFiles(positional.length ? positional : ["."], {
-      allowUnsafe: flags.has("--unsafe"),
-    })
+    const { files, commands, errors } = await checkFiles(
+      positional.length ? positional : ["."],
+      { allowUnsafe: flags.has("--unsafe") },
+      extensions,
+    )
     if (flags.has("--json")) console.log(JSON.stringify({ files, commands, errors }, null, 2))
     else {
       for (const e of errors)

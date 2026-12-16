@@ -57,7 +57,9 @@ export interface Extension {
   functions?: (FunctionDef | Module)[]
   events?: string[]
   store?: Store
+  overrides?: string[]
   setup?: (client: DefeatClient) => void | Promise<void>
+  destroy?: (client: DefeatClient) => void | Promise<void>
 }
 
 const GUILD_EVENTS = new Set(["guildCreate", "guildUpdate", "guildDelete", "guildAvailable", "guildUnavailable"])
@@ -111,6 +113,7 @@ export interface ClientOptions {
   onError?: (error: unknown) => void
   tenantLimits?: Partial<TenantLimits>
   onRateLimit?: (info: RateLimitInfo) => void
+  loginTimeout?: number
 }
 
 export class DefeatClient {
@@ -131,15 +134,30 @@ export class DefeatClient {
   user?: APIUser
   readyAt?: number
   private readyRan = false
+  private loggingIn?: Promise<void>
+  private readonly started: Extension[] = []
   readonly options: ClientOptions
   readonly gateways: Gateway[] = []
 
   constructor(options: ClientOptions) {
     this.options = options
     const extensions = options.extensions ?? []
-    this.registry = new Registry(...stdlib, ...builtinModules)
-      .replace(...extensions.flatMap((e) => e.functions ?? []))
-      .add(...(options.functions ?? []))
+    const registry = new Registry(...stdlib, ...builtinModules)
+    for (const e of extensions) {
+      const fns = e.functions ?? []
+      const shadowed = fns
+        .flatMap((f) => ("functions" in f ? f.functions : [f]))
+        .map((f) => f.name)
+        .filter((name) => registry.get(name) && !e.overrides?.includes(name))
+      if (shadowed.length)
+        this.report(
+          new DefeatError(
+            `Extension ${e.name} replaces ${shadowed.join(", ")} without listing ${shadowed.length > 1 ? "them" : "it"} in overrides`,
+          ),
+        )
+      registry.replace(...fns)
+    }
+    this.registry = registry.add(...(options.functions ?? []))
     this.customEvents = new Set(extensions.flatMap((e) => e.events ?? []))
     this.rest = new Rest(options.token, options.api)
     this.rest.onRateLimit = options.onRateLimit
@@ -207,8 +225,19 @@ export class DefeatClient {
     return out
   }
 
-  async login(): Promise<void> {
-    for (const e of this.options.extensions ?? []) await e.setup?.(this)
+  login(): Promise<void> {
+    this.loggingIn ??= this.connect().catch((e) => {
+      this.destroy()
+      throw e
+    })
+    return this.loggingIn
+  }
+
+  private async connect(): Promise<void> {
+    for (const e of this.options.extensions ?? []) {
+      await e.setup?.(this)
+      this.started.push(e)
+    }
     if (typeof this.options.commands === "string") this.addCommands(...(await loadCommands(this.options.commands)))
     const gateway = await this.rest.request<{
       url: string
@@ -220,6 +249,12 @@ export class DefeatClient {
     const concurrency = gateway.session_start_limit?.max_concurrency ?? 1
     return new Promise<void>((resolve, reject) => {
       const ready = new Set<number>()
+      const wait = (this.options.loginTimeout ?? 120_000) + Math.floor((total - 1) / concurrency) * 5000
+      const timer = setTimeout(() => {
+        this.timers.delete(timer)
+        reject(new Error(`No READY from ${total - ready.size} of ${total} shard(s) within ${wait} ms`))
+      }, wait)
+      this.timers.add(timer)
       for (let id = 0; id < total; id++) {
         const shard = new Gateway({
           token: this.options.token,
@@ -236,7 +271,11 @@ export class DefeatClient {
               if (!this.readyAt && ready.add(id).size === total) {
                 this.readyAt = Date.now()
                 startSchedules(this).catch((e) => this.report(e))
-                syncCommands(this).then(resolve, reject)
+                clearTimeout(timer)
+                this.timers.delete(timer)
+                syncCommands(this)
+                  .catch((e) => this.report(e))
+                  .then(() => resolve())
               }
             }
             try {
@@ -303,6 +342,14 @@ export class DefeatClient {
   }
 
   destroy(): void {
+    for (const e of this.started.splice(0))
+      try {
+        const result = e.destroy?.(this)
+        if (result instanceof Promise) result.catch((error) => this.report(error))
+      } catch (error) {
+        this.report(error)
+      }
+    this.loggingIn = undefined
     for (const g of this.gateways.splice(0)) g.destroy()
     stopSchedules(this)
     for (const t of this.timers) clearTimeout(t)

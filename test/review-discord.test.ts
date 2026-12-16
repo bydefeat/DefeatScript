@@ -68,7 +68,7 @@ test("schedule timers are cleared on destroy", async () => {
 test("rest rejects paths that escape their route", async () => {
   const discord = fakeDiscord()
   const rest = new Rest("t", discord.api)
-  for (const id of ["../../2", "%2e%2E/x", "..\\2", "2#", "2?x=/y"])
+  for (const id of ["../../2", "%2e%2E/x", "..\\2", "2#", "..?x=/y"])
     await expect(rest.request("DELETE", `/channels/1/messages/${id}`)).rejects.toThrow("Invalid Discord API path")
   expect(discord.requests).toHaveLength(0)
   discord.routes.set("GET /guilds/1", { id: "1" })

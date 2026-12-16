@@ -14,7 +14,7 @@ import { type Ctx, DefeatError, type MaybePromise, type Value } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import { contextGuild, contextUser, discord } from "@/discord/data"
 import { paginate } from "@/discord/shared/paginate"
-import { CDN } from "@/discord/views"
+import { CDN, flagNames, list } from "@/discord/views"
 
 export type Guild = Awaited<ReturnType<DefeatClient["fetchGuild"]>> & {
   presences?: GatewayPresenceUpdate[]
@@ -30,12 +30,6 @@ const ADMIN = PermissionFlagsBits.Administrator
 
 export { emojiText, ok } from "@/discord/shared/message"
 export const hex = (n: number | null | undefined) => (n ? `#${n.toString(16).padStart(6, "0")}` : null)
-export const join = (list: readonly unknown[] | undefined, sep?: string) => list?.join(sep ?? ", ")
-
-export const flagNames = (flags: object, value: number | bigint | string | null | undefined) =>
-  Object.entries(flags)
-    .filter(([k, v]) => Number.isNaN(Number(k)) && BigInt(v) !== 0n && (BigInt(value ?? 0) & BigInt(v)) === BigInt(v))
-    .map(([k]) => k)
 
 export const permBits = (names: readonly (string | undefined)[]) =>
   names.reduce((a, n) => a | (PermissionFlagsBits[n as keyof typeof PermissionFlagsBits] ?? 0n), 0n)
@@ -150,8 +144,8 @@ export const memberProps: Record<string, (l: Loaded, sep?: string) => Out> = {
         .reverse()
         .find((r) => r.color)?.color,
     ) ?? "#000000",
-  roles: (l, sep) => join([...l.member.roles, l.guild.id], sep),
-  flags: (l, sep) => join(flagNames(GuildMemberFlags, l.member.flags), sep),
+  roles: (l, sep) => list([...l.member.roles, l.guild.id], sep),
+  flags: (l, sep) => list(flagNames(GuildMemberFlags, l.member.flags), sep),
   mention: (l) => `<@${l.member.user.id}>`,
   avatar: (l) => memberAvatar(l),
   banner: (l) => memberBanner(l),
@@ -168,11 +162,11 @@ export const memberProps: Record<string, (l: Loaded, sep?: string) => Out> = {
   addedRoles: () => null,
   roleCount: (l) => l.member.roles.length + 1,
   removedRoles: () => null,
-  platform: (l, sep) => join(Object.keys(presence(l)?.client_status ?? {}), sep),
+  platform: (l, sep) => list(Object.keys(presence(l)?.client_status ?? {}), sep),
   timestamp: (l) => Date.parse(l.member.joined_at ?? "") || null,
   boosting: (l) => l.member.premium_since != null,
   boostingSince: (l) => Date.parse(l.member.premium_since ?? "") || 0,
-  permissions: (l, sep) => join(flagNames(PermissionFlagsBits, memberPerms(l.guild, l.member)), sep),
+  permissions: (l, sep) => list(flagNames(PermissionFlagsBits, memberPerms(l.guild, l.member)), sep),
   avatarDecoration: (l) => decoration((l.member.avatar_decoration_data ?? l.member.user.avatar_decoration_data)?.asset),
 }
 
@@ -188,11 +182,11 @@ export const activityProps: Record<string, (a: GatewayActivity, sep?: string) =>
   type: (a) => ActivityType[a.type],
   details: (a) => a.details ?? null,
   buttons: (a, sep) =>
-    join(
+    list(
       a.buttons?.map((b) => (typeof b === "string" ? b : b.label)),
       sep,
     ),
-  flags: (a, sep) => join(flagNames(ActivityFlags, a.flags), sep),
+  flags: (a, sep) => list(flagNames(ActivityFlags, a.flags), sep),
   timestamp: (a) => a.created_at,
   endTimestamp: (a) => a.timestamps?.end ?? null,
   startTimestamp: (a) => a.timestamps?.start ?? null,

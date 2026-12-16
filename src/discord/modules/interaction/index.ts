@@ -17,12 +17,14 @@ import {
   send,
   serial,
   waitEvent,
+  watchesComponent,
+  watchesMessage,
   webhook,
 } from "@/discord/interactions"
 import { checkLength, LIMITS } from "@/discord/limits"
 import { loaded, loadGuild, type Member, memberProps } from "@/discord/shared/member"
 import { embedProps, messageProps } from "@/discord/shared/message-props"
-import { plain } from "@/discord/views"
+import { list, plain } from "@/discord/views"
 
 const is = (name: string, test: (i: Interaction) => boolean) =>
   defineFunction({
@@ -149,7 +151,7 @@ export default defineModule({
         const { client } = discord(ctx)
         const list = await client.rest
           .request<{ id: string; name: string }[]>("GET", `/applications/${client.user?.id}/commands`)
-          .catch(() => [])
+          .catch(failed([]))
         return list.find((c) => c.name === name)?.id
       },
     }),
@@ -256,7 +258,7 @@ export default defineModule({
         if (field.value !== undefined) return field.value as Value
         const urls = i.data?.resolved?.attachments
         const values = (field.values ?? []).map((v) => (field.type === 19 ? (urls?.[v]?.url ?? v) : v))
-        return values.join(sep ?? ", ")
+        return list(values, sep)
       },
     }),
     defineFunction({
@@ -337,7 +339,7 @@ export default defineModule({
         const i = interactionOf(ctx)
         if (!i || !component(3, 5, 6, 7, 8)(i)) return
         const values = i.data?.values ?? []
-        return typeof index === "number" ? values[index] : values.join(sep ?? ", ")
+        return typeof index === "number" ? values[index] : list(values, sep)
       },
     }),
     defineFunction({
@@ -403,7 +405,7 @@ export default defineModule({
         const i = await waitEvent<Interaction>(
           discord(ctx).client,
           "INTERACTION_CREATE",
-          (x) => x.type === 3 && x.message?.id === message && filterWith(ctx, filter)(x),
+          (x) => watchesComponent(discord(ctx).client, x, message) && filterWith(ctx, filter)(x),
           parseDuration(time),
         )
         return succeed(ctx, i, code)
@@ -417,7 +419,7 @@ export default defineModule({
           discord(ctx).client,
           "MESSAGE_CREATE",
           async (x) => {
-            if (x.channel_id !== channel) return false
+            if (!watchesMessage(discord(ctx).client, x, channel)) return false
             ctx.scope.set(variable, x.id)
             return (await filter()) === true
           },

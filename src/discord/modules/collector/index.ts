@@ -16,7 +16,18 @@ import { parseDuration } from "@/core/stdlib/time"
 import type { DefeatClient } from "@/discord/client"
 import { Container } from "@/discord/container"
 import { type DiscordData, discord, outputChannel } from "@/discord/data"
-import { ack, buildOf, callback, type Interaction, listen, send, serial } from "@/discord/interactions"
+import {
+  ack,
+  buildOf,
+  callback,
+  type Interaction,
+  listen,
+  send,
+  serial,
+  userOf,
+  watchesComponent,
+  watchesMessage,
+} from "@/discord/interactions"
 import { currentTenant, withTenant } from "@/discord/sandbox"
 
 interface CollectorInfo {
@@ -42,9 +53,6 @@ const room = (fn: string, ctx: Ctx) => {
   if (ctx.resources.collectors.size >= Resources.limits.collectors)
     throw new DefeatError(`${fn}: too many collectors running (limit ${Resources.limits.collectors}); stop some first`)
 }
-
-const userOf = (d: { member?: { user?: { id?: string } }; user?: { id?: string }; author?: { id?: string } }) =>
-  d.member?.user?.id ?? d.user?.id ?? d.author?.id
 
 const post = async (client: DefeatClient, channel: string | undefined, container: Container, output: Result) => {
   if (output !== null && !(output instanceof Signal)) {
@@ -210,8 +218,7 @@ export default defineModule({
           {
             fn: "$createComponentCollector",
             event: "INTERACTION_CREATE",
-            watches: (i) =>
-              i.type === 3 && i.message?.id === message && client.allowed(userOf(i), i.guild_id ?? undefined),
+            watches: (i) => watchesComponent(client, i, message),
             data: (i) => ({ interaction: i, event: i, channel: i.channel_id }),
             deliver: (forked, i, out) => answer(forked, i, out),
             failed: (_, i) => settle(client, i),
@@ -239,10 +246,7 @@ export default defineModule({
           {
             fn: "$createMessageCollector",
             event: "MESSAGE_CREATE",
-            watches: (m) =>
-              m.channel_id === channel &&
-              m.author?.id !== client.user?.id &&
-              client.allowed(m.author?.id, m.guild_id ?? undefined),
+            watches: (m) => watchesMessage(client, m, channel),
             data: (m) => ({
               message: m,
               event: m,

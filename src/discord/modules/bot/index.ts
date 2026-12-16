@@ -13,11 +13,11 @@ import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core
 import type { DefeatClient } from "@/discord/client"
 import { loadCommands } from "@/discord/commands/loader"
 import { auditReason, contextGuild, contextUser, discord } from "@/discord/data"
-import { failed } from "@/discord/failures"
+import { failed, ok } from "@/discord/failures"
 import { syncCommands } from "@/discord/interactions"
 import { image } from "@/discord/shared/guild"
 import { knownUsers } from "@/discord/shared/user"
-import { CDN, snowflakeTime } from "@/discord/views"
+import { CDN, list, snowflakeTime } from "@/discord/views"
 
 const apps = new WeakMap<DefeatClient, Promise<APIApplication>>()
 
@@ -36,19 +36,11 @@ const application = (ctx: Ctx) => {
 const appField = (name: string, read: (app: APIApplication) => unknown) =>
   defineFunction({ name, run: async (ctx) => (read(await application(ctx)) ?? null) as string | number | null })
 
-const list = (a: readonly string[] | undefined, sep?: string) => (a ? (sep === undefined ? a : a.join(sep)) : null)
-
 const botId = (ctx: Ctx) => {
   const id = discord(ctx).client.user?.id
   if (!id) throw new DefeatError("The bot is not logged in")
   return id
 }
-
-const ok = (p: Promise<unknown>) =>
-  p.then(
-    () => true,
-    () => false,
-  )
 
 const editMe = (path: string, field: string) => (ctx: Ctx, url: string) =>
   ok(image(ctx, url).then((v) => discord(ctx).client.rest.request("PATCH", path, { [field]: v })))
@@ -112,7 +104,7 @@ export default defineModule({
       run: async (ctx, guild, sub) => {
         const commands = await discord(ctx)
           .client.rest.request<APIApplicationCommand[]>("GET", commandsPath(ctx, guild))
-          .catch(() => [])
+          .catch(failed([] as APIApplicationCommand[]))
         if (!sub) return commands.length
         return commands.reduce((n, c) => {
           const nested = (c.options ?? []).reduce(

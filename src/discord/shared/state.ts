@@ -53,25 +53,15 @@ import type { Ctx } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import { discord } from "@/discord/data"
 import { stickerURL } from "@/discord/shared/message-props"
-import { avatarURL, CDN, plain, snowflakeTime } from "@/discord/views"
+import { avatarURL, CDN, flagNames, list, plain, snowflakeTime } from "@/discord/views"
 
 export type Env = { client: DefeatClient; now: unknown; old: unknown }
 export type Getter<T> = (x: T, sep: string | undefined, env: Env) => unknown
 export type Table = Record<string, Getter<never>>
 
-export const list = (a: readonly unknown[] | null | undefined, sep?: string) =>
-  a == null ? null : sep === undefined ? a : a.join(sep)
 export const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : null)
 export const hex = (n: number | null | undefined) => (n == null ? null : `#${n.toString(16).padStart(6, "0")}`)
 export const named = (e: object, v: unknown) => (v == null ? null : ((e as Record<string, unknown>)[String(v)] ?? null))
-export const flagNames = (bits: number | string | bigint | null | undefined, e: object) => {
-  const b = BigInt(bits ?? 0)
-  return Object.entries(e)
-    .filter(
-      ([k, v]) => typeof v !== "string" && Number.isNaN(Number(k)) && BigInt(v) !== 0n && (b & BigInt(v)) === BigInt(v),
-    )
-    .map(([k]) => k)
-}
 export const image = (path: string, hash: string | null | undefined) =>
   hash ? `${CDN}/${path}/${hash}.${hash.startsWith("a_") ? "gif" : "png"}` : null
 export const emojiText = (e: { id?: string | null; name?: string | null; animated?: boolean } | null | undefined) =>
@@ -120,7 +110,7 @@ export const channel = {
   timestamp: (i: Channel) => snowflakeTime(i.id),
   url: (i: Channel) => `https://discord.com/channels/${i.guild_id ?? "@me"}/${i.id}`,
   nsfw: (i: Channel) => i.nsfw,
-  flags: (i: Channel, sep?: string) => list(flagNames(i.flags, ChannelFlags), sep),
+  flags: (i: Channel, sep?: string) => list(flagNames(ChannelFlags, i.flags), sep),
   parentID: (i: Channel) => i.parent_id,
   position: (i: Channel) => i.position,
   rawPosition: (i: Channel) => i.position,
@@ -190,7 +180,7 @@ export const guild = {
   afkTimeout: (i: Guild) => i.afk_timeout,
   afkChannelID: (i: Guild) => i.afk_channel_id,
   systemChannelID: (i: Guild) => i.system_channel_id,
-  systemChannelFlags: (i: Guild, sep?: string) => list(flagNames(i.system_channel_flags, GuildSystemChannelFlags), sep),
+  systemChannelFlags: (i: Guild, sep?: string) => list(flagNames(GuildSystemChannelFlags, i.system_channel_flags), sep),
   publicUpdatesChannelID: (i: Guild) => i.public_updates_channel_id,
   safetyAlertsChannelID: (i: Guild) => i.safety_alerts_channel_id,
   rulesChannelID: (i: Guild) => i.rules_channel_id,
@@ -289,7 +279,7 @@ export const member = {
   displayColor: (i: Member, _: string | undefined, env: Env) =>
     hex(memberRoles(i, env)?.find((r) => r.color)?.color ?? 0),
   roles: (i: Member, sep?: string) => list(i.roles, sep),
-  flags: (i: Member, sep?: string) => list(flagNames(i.flags, GuildMemberFlags), sep),
+  flags: (i: Member, sep?: string) => list(flagNames(GuildMemberFlags, i.flags), sep),
   mention: (i: Member) => (i.user ? `<@${i.user.id}>` : null),
   avatar: (i: Member) =>
     i.user ? (i.avatar ? image(`guilds/${i.guild_id}/users/${i.user.id}/avatars`, i.avatar) : avatarURL(i.user)) : null,
@@ -311,16 +301,20 @@ export const member = {
   },
   status: () => null,
   addedRoles: (_: Member, sep: string | undefined, env: Env) =>
-    list(
-      roleIds(env.now).filter((r) => !roleIds(env.old).includes(r)),
-      sep,
-    ),
+    env.old == null
+      ? null
+      : list(
+          roleIds(env.now).filter((r) => !roleIds(env.old).includes(r)),
+          sep,
+        ),
   roleCount: (i: Member) => i.roles.length,
   removedRoles: (_: Member, sep: string | undefined, env: Env) =>
-    list(
-      roleIds(env.old).filter((r) => !roleIds(env.now).includes(r)),
-      sep,
-    ),
+    env.old == null
+      ? null
+      : list(
+          roleIds(env.old).filter((r) => !roleIds(env.now).includes(r)),
+          sep,
+        ),
   platform: () => null,
   timestamp: (i: Member) => ms(i.joined_at),
   boosting: (i: Member) => i.premium_since != null,
@@ -333,7 +327,7 @@ export const member = {
       0n,
     )
     const all = g.owner_id === i.user?.id || (bits & PermissionFlagsBits.Administrator) !== 0n
-    return list(flagNames(all ? -1n : bits, PermissionFlagsBits), sep)
+    return list(flagNames(PermissionFlagsBits, all ? -1n : bits), sep)
   },
   avatarDecoration: (i: Member) =>
     i.avatar_decoration_data
@@ -354,7 +348,7 @@ export const message = {
   id: (i: Message) => i.id,
   content: (i: Message) => i.content,
   type: (i: Message) => named(MessageType, i.type),
-  flags: (i: Message, sep?: string) => list(flagNames(i.flags, MessageFlags), sep),
+  flags: (i: Message, sep?: string) => list(flagNames(MessageFlags, i.flags), sep),
   username: (i: Message) => i.author?.username,
   authorID: (i: Message) => i.author?.id,
   channelID: (i: Message) => i.channel_id,
@@ -407,7 +401,7 @@ export const role = {
   rawPosition: (i: APIRole) => i.position,
   position: (i: APIRole) => i.position,
   timestamp: (i: APIRole) => snowflakeTime(i.id),
-  permissions: (i: APIRole, sep?: string) => list(flagNames(i.permissions, PermissionFlagsBits), sep),
+  permissions: (i: APIRole, sep?: string) => list(flagNames(PermissionFlagsBits, i.permissions), sep),
   tags: (i: APIRole, sep?: string) => list(Object.keys(i.tags ?? {}), sep),
   members: () => null,
   unicodeEmoji: (i: APIRole) => i.unicode_emoji,
@@ -510,7 +504,7 @@ export const user = {
   discriminator: (i: APIUser) => i.discriminator,
   timestamp: (i: APIUser) => snowflakeTime(i.id),
   bot: (i: APIUser) => i.bot === true,
-  badges: (i: APIUser, sep?: string) => list(flagNames(i.public_flags ?? i.flags, UserFlags), sep),
+  badges: (i: APIUser, sep?: string) => list(flagNames(UserFlags, i.public_flags ?? i.flags), sep),
   banner: (i: APIUser) => image(`banners/${i.id}`, i.banner),
   avatar: (i: APIUser) => avatarURL(i),
   avatarDecoration: (i: APIUser) =>

@@ -2,20 +2,10 @@ import { type APIChannel, type APIEmoji, ChannelFlags, ChannelType } from "disco
 import { arg, type Ctx, defineFunction, defineModule, type Value } from "@/core"
 import { contextChannel, contextGuild, contextUser, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
-import {
-  emojiText,
-  flagNames,
-  type Guild,
-  ID,
-  join,
-  loaded,
-  loadGuild,
-  type Member,
-  memberProps,
-} from "@/discord/shared/member"
+import { emojiText, type Guild, ID, loaded, loadGuild, type Member, memberProps } from "@/discord/shared/member"
 import { roleProps } from "@/discord/shared/role"
 import { knownUsers } from "@/discord/shared/user"
-import { snowflakeTime } from "@/discord/views"
+import { flagNames, list, snowflakeTime } from "@/discord/views"
 
 type Channel = APIChannel & Record<string, unknown> & { guild_id?: string }
 type Method = "startsWith" | "endsWith" | "includes"
@@ -41,7 +31,7 @@ const appEmojis = async (ctx: Ctx) => {
   return (
     await client.rest
       .request<{ items: APIEmoji[] }>("GET", `/applications/${client.user?.id}/emojis`)
-      .catch(() => ({ items: [] }))
+      .catch(failed({ items: [] as APIEmoji[] }))
   ).items
 }
 
@@ -55,21 +45,21 @@ const channelProps: Record<string, (c: Channel, guild: Guild | undefined, sep?: 
   topic: (c) => (c.topic as string | undefined) ?? null,
   bitrate: (c) => (c.bitrate as number | undefined) ?? null,
   members: (c, guild, sep) =>
-    join(
+    list(
       guild?.voice_states?.filter((v) => v.channel_id === c.id).map((v) => v.user_id),
       sep,
     ) ?? null,
   timestamp: (c) => snowflakeTime(c.id),
   url: (c) => `https://discord.com/channels/${c.guild_id ?? "@me"}/${c.id}`,
   nsfw: (c) => (c.nsfw as boolean | undefined) ?? null,
-  flags: (c, _, sep) => join(flagNames(ChannelFlags, c.flags), sep),
+  flags: (c, _, sep) => list(flagNames(ChannelFlags, c.flags), sep),
   parentID: (c) => (c.parent_id as string | undefined) ?? null,
   position: (c) => (c.position as number | undefined) ?? null,
   rawPosition: (c) => (c.position as number | undefined) ?? null,
   slowmode: (c) => (c.rate_limit_per_user as number | undefined) ?? null,
-  appliedTags: (c, _, sep) => join(c.applied_tags as string[] | undefined, sep) ?? null,
+  appliedTags: (c, _, sep) => list(c.applied_tags as string[] | undefined, sep) ?? null,
   availableTags: (c, _, sep) =>
-    join(
+    list(
       (c.available_tags as { name: string }[] | undefined)?.map((t) => t.name),
       sep,
     ) ?? null,
@@ -130,7 +120,7 @@ export default defineModule({
         if (!found) return undefined
         const get = memberProps[prop ?? "id"]
         const client = discord(ctx).client
-        return join(await Promise.all(found.map((m) => get?.(loaded(client, guild, m)))), sep)
+        return list(await Promise.all(found.map((m) => get?.(loaded(client, guild, m)))), sep)
       },
     }),
     defineFunction({
@@ -159,7 +149,7 @@ export default defineModule({
         const found = guild.roles.filter((r) => matches(method as Method, q, r.id, r.name)).slice(0, limit || 10)
         const get = roleProps[prop || "id"]
         const client = discord(ctx).client
-        return join(await Promise.all(found.map((role) => get?.({ client, guild, role }, sep))), sep)
+        return list(await Promise.all(found.map((role) => get?.({ client, guild, role }, sep))), sep)
       },
     }),
     defineFunction({
@@ -201,7 +191,7 @@ export default defineModule({
         const found = (await guildChannels(ctx, id))
           .filter((c) => matches(method as Method, q, c.id, c.name))
           .slice(0, limit || 10)
-        return join(
+        return list(
           found.map((c) => channelProps[prop || "id"]?.(c, guild, sep)),
           sep,
         )

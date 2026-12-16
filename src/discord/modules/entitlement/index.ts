@@ -1,6 +1,7 @@
 import type { APIEntitlement } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction, defineModule } from "@/core"
 import { discord } from "@/discord/data"
+import { ok } from "@/discord/failures"
 import { entitlement, readProp } from "@/discord/shared/state"
 
 const owned = (ctx: Ctx) =>
@@ -21,12 +22,7 @@ export default defineModule({
         const { client } = discord(ctx)
         const found = owned(ctx).find((e) => e.id === id || e.sku_id === id)
         if (!found) return false
-        return client.rest
-          .request("POST", `/applications/${found.application_id}/entitlements/${found.id}/consume`)
-          .then(
-            () => true,
-            () => false,
-          )
+        return ok(client.rest.request("POST", `/applications/${found.application_id}/entitlements/${found.id}/consume`))
       },
     }),
     getter("$entitlementEndTimestamp", "endTimestamp"),

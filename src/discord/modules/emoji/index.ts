@@ -3,8 +3,8 @@ import { arg, type Ctx, DefeatError, defineFunction, defineModule, type MaybePro
 import type { DefeatClient } from "@/discord/client"
 import { auditReason, contextGuild, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
-import { count, dataURI, emojiText, eventField, list, messageTarget, ok, reactionKey } from "@/discord/shared/message"
-import { CDN, plain, snowflakeTime } from "@/discord/views"
+import { count, dataURI, emojiText, eventField, messageTarget, ok, reactionKey } from "@/discord/shared/message"
+import { CDN, list, plain, snowflakeTime } from "@/discord/views"
 
 type Emoji = APIEmoji & { guild_id?: string }
 
@@ -55,10 +55,7 @@ const author = (ctx: Ctx, e: Emoji): MaybePromise<Value | undefined> => {
   if (e.user || !e.guild_id || !e.id) return e.user?.id
   return discord(ctx)
     .client.rest.request<Emoji>("GET", `/guilds/${e.guild_id}/emojis/${e.id}`)
-    .then(
-      (x) => x.user?.id,
-      () => undefined,
-    )
+    .then((x) => x.user?.id, failed(undefined))
 }
 
 const getter = (name: string, get: (e: Emoji, ctx: Ctx) => MaybePromise<Value | undefined>) =>

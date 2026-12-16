@@ -1,7 +1,18 @@
 import type { GatewayReceivePayload } from "discord-api-types/v10"
+import { Intents } from "@/discord/events"
 
 const FATAL_CLOSE_CODES = new Set([4004, 4010, 4011, 4012, 4013, 4014])
 const FRESH_SESSION_CODES = new Set([4007, 4009])
+const PRIVILEGED = ["GuildMembers", "GuildPresences", "MessageContent"] as const
+const URGENT = new Set([1, 2, 6])
+
+const closeError = (code: number, intents: number): Error => {
+  const asked = PRIVILEGED.filter((name) => intents & Intents[name])
+  if (code !== 4014 || !asked.length) return new Error(`Gateway closed with code ${code}`)
+  return new Error(
+    `Gateway closed with code 4014: the bot asks for the privileged intents ${asked.join(", ")}; enable them in the Discord Developer Portal (Bot > Privileged Gateway Intents) or set the intents option`,
+  )
+}
 
 export interface GatewayOptions {
   token: string
@@ -29,7 +40,12 @@ export class Gateway {
   private failures = 0
   private helloTimer?: ReturnType<typeof setTimeout>
   private retryTimer?: ReturnType<typeof setTimeout>
+  private window = { start: 0, count: 0 }
+  private backlog: string[] = []
+  private flushTimer?: ReturnType<typeof setTimeout>
   static helloTimeout = 20_000
+  static commandsPerWindow = 115
+  static commandWindow = 60_000
 
   get shardId(): number {
     return this.options.shard?.[0] ?? 0
@@ -89,12 +105,36 @@ export class Gateway {
     this.destroyed = true
     clearTimeout(this.helloTimer)
     clearTimeout(this.retryTimer)
+    clearTimeout(this.flushTimer)
+    this.backlog = []
     this.stopHeartbeat()
     this.ws?.close(1000)
   }
 
   send(op: number, d: unknown): void {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ op, d }))
+    const frame = JSON.stringify({ op, d })
+    if (URGENT.has(op)) {
+      if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(frame)
+      return
+    }
+    if (this.ws?.readyState !== WebSocket.OPEN) return
+    this.backlog.push(frame)
+    this.flush()
+  }
+
+  private flush(): void {
+    clearTimeout(this.flushTimer)
+    this.flushTimer = undefined
+    const now = Date.now()
+    if (now - this.window.start >= Gateway.commandWindow) this.window = { start: now, count: 0 }
+    while (this.backlog.length && this.window.count < Gateway.commandsPerWindow) {
+      const frame = this.backlog.shift() as string
+      if (this.ws?.readyState !== WebSocket.OPEN) continue
+      this.ws.send(frame)
+      this.window.count++
+    }
+    if (this.backlog.length)
+      this.flushTimer = setTimeout(() => this.flush(), this.window.start + Gateway.commandWindow - now)
   }
 
   private onPayload(payload: GatewayReceivePayload, resume: boolean): void {
@@ -191,7 +231,7 @@ export class Gateway {
     if (this.destroyed) return
     this.options.onLifecycle?.("shardDisconnect", { shardId: this.shardId, code })
     if (FATAL_CLOSE_CODES.has(code)) {
-      this.options.onError(new Error(`Gateway closed with code ${code}`))
+      this.options.onError(closeError(code, this.options.intents))
       return
     }
     const fresh = FRESH_SESSION_CODES.has(code)

@@ -2,8 +2,9 @@ import type { APIMessage, APIUser } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
 import { parseDuration } from "@/core/stdlib/time"
 import { contextChannel, discord } from "@/discord/data"
-import { emojiText, enumOf, list, ok, parseEmoji } from "@/discord/shared/channel"
+import { emojiText, enumOf, ok, parseEmoji } from "@/discord/shared/channel"
 import { paginate } from "@/discord/shared/paginate"
+import { list } from "@/discord/views"
 
 interface Vote {
   channel_id: string

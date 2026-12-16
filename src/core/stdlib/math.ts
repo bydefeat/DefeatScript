@@ -106,7 +106,9 @@ export default defineModule({
       args: [arg.number(), arg.number().optional()],
       run: (_ctx, n, decimals = 0) => {
         const f = 10 ** decimals
-        return Math.round(n * f) / f
+        if (f === 0) return 0
+        const r = Math.round(n * f) / f
+        return Number.isFinite(r) ? r : n
       },
     }),
     defineFunction({

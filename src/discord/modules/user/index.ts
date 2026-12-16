@@ -4,9 +4,9 @@ import { contextChannel, contextUser, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import { DiscordAPIError } from "@/discord/rest"
 import { resetContainer } from "@/discord/shared/channel"
-import { cdn, defaultAvatar, flagNames, hex, ID, join, type Out, ok, userAvatar } from "@/discord/shared/member"
+import { cdn, defaultAvatar, hex, ID, type Out, ok, userAvatar } from "@/discord/shared/member"
 import { dmChannel, flags, getter, image, knownUsers, loadUser, type User } from "@/discord/shared/user"
-import { snowflakeTime } from "@/discord/views"
+import { flagNames, list, snowflakeTime } from "@/discord/views"
 
 export default defineModule({
   name: "user",
@@ -87,7 +87,7 @@ export default defineModule({
       name: "$userIDs",
       brackets: false,
       args: [arg.string().optional()],
-      run: (ctx, sep) => join([...knownUsers(discord(ctx).client).keys()], sep),
+      run: (ctx, sep) => list([...knownUsers(discord(ctx).client).keys()], sep),
     }),
     defineFunction({
       name: "$randomUserID",
@@ -125,7 +125,7 @@ export default defineModule({
       name: "$userBadges",
       brackets: false,
       args: [arg.string(), arg.string().optional()],
-      run: async (ctx, id, sep) => join(flagNames(UserFlags, flags(await loadUser(ctx, "$userBadges", id))), sep),
+      run: async (ctx, id, sep) => list(flagNames(UserFlags, flags(await loadUser(ctx, "$userBadges", id))), sep),
     }),
     getter("$discriminator", (u) => u.discriminator),
     getter("$isBot", (u) => u.bot === true),

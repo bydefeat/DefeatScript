@@ -19,8 +19,6 @@ import { resetContainer } from "@/discord/shared/channel"
 import {
   count,
   findMessage,
-  flagNames,
-  list,
   loadFile,
   type Message,
   messageTarget,
@@ -43,7 +41,7 @@ import {
   type Theme,
   themeProps,
 } from "@/discord/shared/message-props"
-import { plain, snowflakeTime } from "@/discord/views"
+import { flagNames, list, plain, snowflakeTime } from "@/discord/views"
 
 const opt = () => arg.string().optional()
 const ids = [opt(), opt()] as const
@@ -364,7 +362,7 @@ export default defineModule({
           if (page.length < 100) break
           after = page[page.length - 1]?.id ?? ""
         }
-        return list(users, sep ?? ", ")
+        return list(users, sep)
       },
     }),
     defineFunction({

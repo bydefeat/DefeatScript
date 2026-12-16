@@ -60,7 +60,7 @@ const catchError = (
   const scope = ctx.scope
   const depth = ctx.depth
   const recover = (e: unknown) => {
-    if (!(e instanceof DefeatError)) throw e
+    if (!(e instanceof DefeatError) || e.code === "limit") throw e
     ctx.scope = scope
     ctx.depth = depth
     const prev = errors.get(ctx)
@@ -373,7 +373,7 @@ export default defineModule({
         const portion = max / count
         let out = ""
         for (let i = 0; i < count; i++, current -= portion) {
-          const diff = Math.max(current, 0) / portion
+          const diff = portion > 0 ? Math.max(current, 0) / portion : current > 0 ? 1 : 0
           out += values.find((_, j) => diff <= (j + 1) / values.length) ?? values.at(-1) ?? ""
         }
         return out

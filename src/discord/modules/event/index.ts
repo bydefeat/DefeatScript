@@ -1,6 +1,7 @@
 import type { APIGuildScheduledEvent } from "discord-api-types/v10"
 import { arg, type Ctx, defineFunction, defineModule } from "@/core"
 import { contextGuild, discord } from "@/discord/data"
+import { failed } from "@/discord/failures"
 import { image, indexOf, ok, parseDate, pick, request, ScheduledEventProps, values } from "@/discord/shared/guild"
 
 type Draft = { channel_id?: string; entity_metadata?: { location: string } }
@@ -46,7 +47,7 @@ export default defineModule({
           "POST",
           `/guilds/${contextGuild(ctx, "$createScheduledEvent", guild)}/scheduled-events`,
           body,
-        ).catch(() => null)
+        ).catch(failed(null))
         return res?.id ?? null
       },
     }),

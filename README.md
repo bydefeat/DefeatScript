@@ -245,7 +245,7 @@ The official extensions are:
 
 The [language server](https://github.com/bydefeat/DefeatLSP) checks and completes their functions too.
 
-An extension is `{ name, functions?, events?, store?, setup? }`; build one with `defineExtension`.
+An extension is `{ name, functions?, overrides?, events?, store?, setup?, destroy? }`; build one with `defineExtension`. `setup` runs once when `login()` first runs, `destroy` when `client.destroy()` runs. A function with the name of a built-in or an earlier extension's function replaces it; list such names (with the `$`) in `overrides`, otherwise the client reports a warning through `onError`.
 
 ## Storage
 
@@ -284,13 +284,14 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 | `intents` | from the commands | Gateway intents. By default, the ones the command types need. |
 | `onError` | log | Receives errors of commands, events and detached code. |
 | `onRateLimit` | none | Told of every rate limit Discord answers with (429): route, bucket, wait, scope. |
+| `loginTimeout` | `120000` | Milliseconds `login()` waits for every shard's READY (plus 5 s per extra start wave) before it gives up and disconnects. |
 
 ## Security
 
 - **Tiers.**
   - `safe` functions are always allowed.
   - `unsafe` functions need `allowUnsafe`. They are refused when the script is compiled, not when it runs.
-  - `$eval` compiles its text without unsafe functions even when `allowUnsafe` is on, because that text is usually user input.
+  - `$eval` compiles its text without unsafe functions even when `allowUnsafe` is on, because that text is usually user input. `$eval[code;true]` allows them when `allowUnsafe` is on.
 - **Limits.**
   - A run stops after 100 000 steps. `$async` code takes its steps from the same budget, so a loop of `$async` cannot multiply it.
   - Calls nest at most 200 levels deep in the source, and one condition holds at most 1 000 operators. At run time at most 500 calls run inside one another (`callLimits.frames`), so a deep recursion ends with a clear error before the engine's own stack runs out, on Node as on Bun.
@@ -341,6 +342,8 @@ defeat migrate <dir|files...> [--write]           # fix function name case and o
 defeat docs [--out file]                          # every function, event and enum as JSON
 defeat --version                                  # the installed version
 ```
+
+`defeat check` imports `.js` and `.ts` command files to read their commands, so it runs their top-level code: only check files you trust. Add `--extension <package>` (once per extension, for example `--extension @bydefeat/defeat.db`) so the functions of DefeatDB, DefeatCanvas, DefeatMusic or your own extension are known; it calls the package's `definitions()` export, as the language server does.
 
 ## Without Discord
 

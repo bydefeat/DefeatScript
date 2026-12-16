@@ -662,11 +662,11 @@ export default defineModule({
       name: "$addTextDisplay",
       args: [arg.string()],
       run: (ctx, content) => {
-        const target = v2(ctx)
         const b = build(ctx)
         const text: Comp = { type: 10, content }
-        if (b.modal) b.modal.components.push(text)
-        else if (b.section) b.section.components?.push(text)
+        if (b.modal) return void b.modal.components.push(text)
+        const target = v2(ctx)
+        if (b.section) b.section.components?.push(text)
         else target.push(text)
       },
     }),

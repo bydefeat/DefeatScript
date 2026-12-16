@@ -42,6 +42,40 @@ describe("check", () => {
     expect(errorsOf("$exec[ls]", true)).toEqual([])
   })
 
+  test("every diagnostic carries a machine-readable code", () => {
+    const codes = (source: string, options = {}) =>
+      check(parse(source), new Registry(...stdlib), source, options).map((e) => e.code)
+    expect(codes("$sun[1]")).toEqual(["unknown-function"])
+    expect(codes("$fileBlockCount[x]")).toEqual(["unsafe"])
+    expect(codes("$networkCardIPs", { sandbox: true })).toEqual(["admin"])
+    expect(codes("$jsonParse")).toEqual(["arity"])
+    expect(codes("$sum[1;x]")).toEqual(["arg-type"])
+    expect(codes("$httpSetContentType[xml]")).toEqual(["unknown-enum"])
+    expect(codes("$if[a ==;b]")).toEqual(["syntax"])
+    expect(codes("$if[a;b]$else[c]")).toEqual(["syntax"])
+    const parsed = (source: string) => {
+      try {
+        parse(source)
+      } catch (e) {
+        return (e as DefeatError).code
+      }
+    }
+    expect(parsed("$sum[1")).toBe("unclosed-bracket")
+    expect(parsed(`${"$sum[".repeat(300)}${"]".repeat(300)}`)).toBe("nesting")
+  })
+
+  test("$else and $elseIf outside $ifx are refused instead of always running", () => {
+    const full = new Registry(...stdlib)
+    const errors = (source: string) => check(parse(source), full, source).map((e) => e.reason)
+    expect(errors("$if[true;a]$else[b]")).toEqual(["$else only works directly inside $ifx, after an $if"])
+    expect(errors("$elseIf[true;a]")).toEqual(["$elseIf only works directly inside $ifx, after an $if"])
+    expect(errors("$ifx[$if[true;a $else[x]]$else[b]]")).toEqual([
+      "$else only works directly inside $ifx, after an $if",
+    ])
+    expect(errors("$ifx[$if[false;a]$elseIf[true;b]$else[c]]")).toEqual([])
+    expect(run(compile("$ifx[$if[true;a]$else[b]]", full))).toBe("a")
+  })
+
   test("compile throws all errors at once", () => {
     try {
       compile("$nope $upper", registry())

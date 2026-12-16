@@ -93,7 +93,7 @@ export function compileRegex(pattern: string, flags = "", guard = false): RegExp
   return regex
 }
 
-export const regexLimits = { timeout: 250 }
+export const regexLimits = { timeout: 250, perRun: 1000 }
 
 interface Job {
   pattern: string
@@ -205,6 +205,10 @@ export function regexReplace(
     compileRegex(pattern, flags, true)
     return runInline(job)
   }
+  if (budget <= 0)
+    throw new DefeatError(
+      `$replaceRegex: this run has already spent its ${regexLimits.perRun} ms of regex time, the bot cannot wait longer`,
+    )
   Atomics.store(r.flag, DONE, 0)
   r.port.postMessage(job)
   const state = Atomics.wait(r.flag, DONE, 0, limit)

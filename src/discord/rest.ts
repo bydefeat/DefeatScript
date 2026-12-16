@@ -93,7 +93,8 @@ export class Rest {
     headers?: Record<string, string>,
     files?: FileUpload[],
   ): Promise<T> {
-    if (hasControl(path) || /[#\\]|%2f|%5c|\?.*\/|(^|\/)(\.|%2e){1,2}(\/|\?|$)/i.test(path))
+    const route = path.split("?")[0] as string
+    if (hasControl(path) || /[#\\]/.test(path) || /%2f|%5c|(^|\/)(\.|%2e){1,2}(\/|$)/i.test(route))
       return Promise.reject(new Error(`Invalid Discord API path: ${path}`))
     let guarded: void | Promise<void>
     try {
@@ -163,8 +164,8 @@ export class Rest {
       previous = Promise.allSettled([before, early])
     }
     const next = previous.then(
-      () => this.send<T>(key, method, path, body, headers, files, 0),
-      () => this.send<T>(key, method, path, body, headers, files, 0),
+      () => this.send<T>(key, method, path, body, headers, files, 0, false),
+      () => this.send<T>(key, method, path, body, headers, files, 0, false),
     )
     this.queues.set(key, next)
     const cleanup = () => {
@@ -182,6 +183,7 @@ export class Rest {
     headers: Record<string, string> | undefined,
     files: FileUpload[] | undefined,
     attempt: number,
+    uncertain: boolean,
   ): Promise<T> {
     if (this.invalidRequests >= this.invalidLimit) {
       const wait = Math.ceil((this.invalid.start + INVALID_WINDOW - Date.now()) / 1000)
@@ -213,7 +215,7 @@ export class Rest {
     const retry = async (why: string): Promise<T> => {
       if (!IDEMPOTENT.has(method) || attempt >= RETRIES) throw new DiscordAPIError(0, why)
       await sleep(250 * 2 ** attempt + Math.random() * 250)
-      return this.send(key, method, path, body, headers, files, attempt + 1)
+      return this.send(key, method, path, body, headers, files, attempt + 1, true)
     }
     let res: Response
     try {
@@ -256,7 +258,12 @@ export class Rest {
       this.onRateLimit?.({ method, path, route, bucket: hash, retryAfter: ms, global, scope })
       if (attempt >= 3) throw new DiscordAPIError(429, "Too many requests")
       await sleep(ms)
-      return this.send(key, method, path, body, headers, files, attempt + 1)
+      return this.send(key, method, path, body, headers, files, attempt + 1, uncertain)
+    }
+
+    if (res.status === 404 && method === "DELETE" && uncertain) {
+      await res.body?.cancel().catch(() => {})
+      return undefined as T
     }
 
     if (TRANSIENT.has(res.status) && IDEMPOTENT.has(method) && attempt < RETRIES) {

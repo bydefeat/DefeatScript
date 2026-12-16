@@ -1,7 +1,7 @@
 import { type APIRole, PermissionFlagsBits, RoleFlags } from "discord-api-types/v10"
 import { arg, defineFunction, defineModule } from "@/core"
 import { auditReason, contextGuild, discord } from "@/discord/data"
-import { flagNames, hex, ID, join, loadGuild, type Out, ok, PERMS, permBits, rank } from "@/discord/shared/member"
+import { hex, ID, loadGuild, type Out, ok, PERMS, permBits, rank } from "@/discord/shared/member"
 import { count } from "@/discord/shared/message"
 import {
   color,
@@ -18,7 +18,7 @@ import {
   roleIcon,
   TAGS,
 } from "@/discord/shared/role"
-import { snowflakeTime } from "@/discord/views"
+import { flagNames, list, snowflakeTime } from "@/discord/views"
 
 export default defineModule({
   name: "role",
@@ -196,7 +196,7 @@ export default defineModule({
       args: [arg.string(), arg.string()],
       run: async (ctx, g, sep) => {
         const guild = await loadGuild(ctx, "$roleNames", g)
-        return join(
+        return list(
           guild.roles.filter((r) => r.id !== guild.id).map((r) => r.name),
           sep || undefined,
         )
@@ -222,7 +222,7 @@ export default defineModule({
       brackets: false,
       args: [arg.string(), arg.string(), arg.string().optional()],
       run: async (ctx, g, r, sep) =>
-        join(flagNames(RoleFlags, (await loadRole(ctx, "$roleFlags", g, r)).role.flags), sep),
+        list(flagNames(RoleFlags, (await loadRole(ctx, "$roleFlags", g, r)).role.flags), sep),
     }),
     defineFunction({
       name: "$roleIcon",
@@ -234,7 +234,7 @@ export default defineModule({
       name: "$roleMembers",
       brackets: false,
       args: [arg.string(), arg.string(), arg.string().optional()],
-      run: async (ctx, g, r, sep) => join(await holders(await loadRole(ctx, "$roleMembers", g, r)), sep),
+      run: async (ctx, g, r, sep) => list(await holders(await loadRole(ctx, "$roleMembers", g, r)), sep),
     }),
     defineFunction({
       name: "$rolePerms",
@@ -242,7 +242,7 @@ export default defineModule({
       args: [arg.string(), arg.string(), arg.string().optional(), arg.bool().optional()],
       run: async (ctx, g, r, sep, int) => {
         const bits = BigInt((await loadRole(ctx, "$rolePerms", g, r)).role.permissions)
-        return int ? bits : join(flagNames(PermissionFlagsBits, bits), sep)
+        return int ? bits : list(flagNames(PermissionFlagsBits, bits), sep)
       },
     }),
     defineFunction({
@@ -260,7 +260,7 @@ export default defineModule({
       args: [arg.string(), arg.string(), arg.string().optional()],
       run: async (ctx, g, r, sep) => {
         const tags = Object.keys((await loadRole(ctx, "$roleTags", g, r)).role.tags ?? {}).map((k) => TAGS[k] ?? k)
-        return sep === undefined ? tags : tags.join(sep)
+        return list(tags, sep)
       },
     }),
     permCheck("$roleHasPerms", false),

@@ -76,9 +76,11 @@ const uri = (name: string, fn: (s: string) => string) =>
 const stream = async (bytes: Uint8Array, transform: CompressionStream | DecompressionStream) =>
   new Uint8Array(await new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(transform)).arrayBuffer())
 
-const aesKey = async (key: string) =>
+const SALTED = "v2:"
+
+const aesKey = async (key: string, salt: Uint8Array<ArrayBuffer>) =>
   crypto.subtle.deriveKey(
-    { name: "PBKDF2", salt: utf8("defeat"), iterations: 100_000, hash: "SHA-256" },
+    { name: "PBKDF2", salt, iterations: 100_000, hash: "SHA-256" },
     await crypto.subtle.importKey("raw", utf8(key), "PBKDF2", false, ["deriveKey"]),
     { name: "AES-GCM", length: 256 },
     false,
@@ -154,9 +156,12 @@ export default defineModule({
       name: "$encrypt",
       args: [arg.string(), arg.string()],
       run: async (_ctx, text, key) => {
+        const salt = crypto.getRandomValues(new Uint8Array(16))
         const iv = crypto.getRandomValues(new Uint8Array(12))
-        const data = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aesKey(key), utf8(text)))
-        return encode(iv) + encode(data)
+        const data = new Uint8Array(
+          await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aesKey(key, salt), utf8(text)),
+        )
+        return SALTED + encode(salt) + encode(iv) + encode(data)
       },
     }),
     defineFunction({
@@ -164,11 +169,14 @@ export default defineModule({
       args: [arg.string(), arg.string()],
       run: async (_ctx, text, key) => {
         try {
-          const bytes = decode(text)
+          const salted = text.startsWith(SALTED)
+          const bytes = decode(salted ? text.slice(SALTED.length) : text)
+          const salt = salted ? bytes.slice(0, 16) : utf8("defeat")
+          const rest = salted ? bytes.slice(16) : bytes
           const data = await crypto.subtle.decrypt(
-            { name: "AES-GCM", iv: bytes.slice(0, 12) },
-            await aesKey(key),
-            bytes.slice(12),
+            { name: "AES-GCM", iv: rest.slice(0, 12) },
+            await aesKey(key, salt),
+            rest.slice(12),
           )
           return encode(new Uint8Array(data), "utf8")
         } catch {

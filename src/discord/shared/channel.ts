@@ -4,8 +4,10 @@ import type { DefeatClient } from "@/discord/client"
 import { Container } from "@/discord/container"
 import { contextChannel, discord } from "@/discord/data"
 import { enums } from "@/discord/enums"
+import { failed } from "@/discord/failures"
 import { pick, WebhookProps } from "@/discord/shared/guild"
 import { dataURI } from "@/discord/shared/message"
+import { list } from "@/discord/views"
 
 export { ok } from "@/discord/shared/guild"
 
@@ -141,10 +143,7 @@ export const bits = (names: readonly string[]) => names.reduce((p, n) => p | bit
 export const permNames = (p: bigint) => Object.keys(BITS).filter((n) => p & bit(n))
 const ALL = bits(Object.keys(BITS))
 
-export const list = (items: readonly Value[], sep: string | undefined): Value =>
-  sep === undefined ? items : items.join(sep)
-
-export const maybe = <T>(p: Promise<T>) => p.catch(() => undefined)
+export const maybe = <T>(p: Promise<T>) => p.catch(failed(undefined))
 
 export const isId = (id: string | undefined) => /^\d{16,20}$/.test(id ?? "")
 

@@ -10,9 +10,9 @@ import {
   Signal,
   then,
 } from "@/core/runtime/run"
-import { looseEquals, stringify, truthy, type Value } from "@/core/runtime/value"
+import { looseEquals, numeric, stringify, truthy, type Value } from "@/core/runtime/value"
 import { MAX_ARRAY, MAX_STRING } from "@/core/stdlib/limits"
-import { type Call, DefeatError, type Expr, type Part } from "@/core/syntax/ast"
+import { type Call, DefeatError, type Expr, type Part, type Span } from "@/core/syntax/ast"
 import { parse, parseExpr } from "@/core/syntax/parser"
 
 export type CompileOptions = CheckOptions
@@ -83,15 +83,18 @@ class Codegen {
         throw wrap(e)
       }
     }
-    const wrap = (e: unknown) =>
-      e instanceof DefeatError
-        ? e
-        : new DefeatError(`${name}: ${e instanceof Error ? e.message : String(e)}`, span, source, { cause: e })
+    const wrap = (e: unknown) => {
+      if (e instanceof DefeatError && e.span) return e
+      const reason = e instanceof DefeatError ? e.reason : e instanceof Error ? e.message : String(e)
+      const named = reason.startsWith(`${name}:`) || reason.startsWith(`${name} `)
+      const code = e instanceof DefeatError ? e.code : undefined
+      return new DefeatError(named ? reason : `${name}: ${reason}`, span, source, { cause: e, code })
+    }
 
     const finish = (r: Result | undefined | void): Result => {
       if (r instanceof Signal) return r
       let v: Value = r ?? null
-      sizeCheck(name, v)
+      sizeCheck(name, v, span, source)
       if (props.length && (typeof v === "string" || typeof v === "number" || typeof v === "boolean"))
         return negated ? "" : `${stringify(v)}.${props.join(".")}`
       for (const key of props) {
@@ -124,7 +127,7 @@ class Codegen {
     if (!silent) return body
 
     const stop = (e: unknown) => {
-      if (e instanceof DefeatError) return new Signal("stop")
+      if (e instanceof DefeatError && e.code !== "limit") return new Signal("stop")
       throw e
     }
     return (ctx) => {
@@ -238,8 +241,8 @@ function literal(text: string): Value {
   if (text === "true") return true
   if (text === "false") return false
   if (text === "null") return null
-  const n = Number(text)
-  if (text.trim() === "" || Number.isNaN(n) || (Number.isInteger(n) && !Number.isSafeInteger(n))) return text
+  const n = numeric(text)
+  if (n === undefined || (Number.isInteger(n) && !Number.isSafeInteger(n))) return text
   return n
 }
 
@@ -267,9 +270,9 @@ function compare(op: string, a: Value, b: Value): boolean {
   }
 }
 
-function sizeCheck(name: string, v: Value): void {
+function sizeCheck(name: string, v: Value, span: Span, source: string): void {
   if (typeof v === "string" ? v.length > MAX_STRING : Array.isArray(v) && v.length > MAX_ARRAY)
-    throw new DefeatError(`${name}: result of ${(v as string | Value[]).length} is over the size limit`)
+    throw new DefeatError(`${name}: result of ${(v as string | Value[]).length} is over the size limit`, span, source)
 }
 
 const joined = (acc: string, more: string): string => {

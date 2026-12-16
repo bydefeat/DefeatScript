@@ -6,10 +6,8 @@ import { failed } from "@/discord/failures"
 import {
   activityProps,
   emojiText,
-  flagNames,
   hasPerms,
   ID,
-  join,
   type Loaded,
   listMembers,
   loadGuild,
@@ -26,6 +24,7 @@ import {
   presence,
   voice,
 } from "@/discord/shared/member"
+import { flagNames, list } from "@/discord/views"
 
 const target = (ctx: Ctx, fn: string, guild?: string, user?: string) =>
   `/guilds/${contextGuild(ctx, fn, guild)}/members/${contextUser(ctx, fn, user)}`
@@ -125,7 +124,7 @@ export default defineModule({
         ok(
           discord(ctx).client.rest.request(
             "PUT",
-            `/guilds/${contextGuild(ctx, "$ban", g)}/bans/${user}`,
+            `/guilds/${contextGuild(ctx, "$ban", g)}/bans/${contextUser(ctx, "$ban", user)}`,
             seconds ? { delete_message_seconds: seconds } : {},
             auditReason(reason, ctx),
           ),
@@ -138,7 +137,7 @@ export default defineModule({
         ok(
           discord(ctx).client.rest.request(
             "DELETE",
-            `/guilds/${contextGuild(ctx, "$unban", g)}/bans/${user}`,
+            `/guilds/${contextGuild(ctx, "$unban", g)}/bans/${contextUser(ctx, "$unban", user)}`,
             undefined,
             auditReason(reason, ctx),
           ),
@@ -148,7 +147,12 @@ export default defineModule({
       name: "$isBanned",
       args: [arg.string(), arg.string()],
       run: (ctx, g, user) =>
-        ok(discord(ctx).client.rest.request("GET", `/guilds/${contextGuild(ctx, "$isBanned", g)}/bans/${user}`)),
+        ok(
+          discord(ctx).client.rest.request(
+            "GET",
+            `/guilds/${contextGuild(ctx, "$isBanned", g)}/bans/${contextUser(ctx, "$isBanned", user)}`,
+          ),
+        ),
     }),
     defineFunction({
       name: "$kick",
@@ -213,10 +217,7 @@ export default defineModule({
               { days: days || 7, compute_prune_count: true, include_roles: include },
               auditReason(reason, ctx),
             )
-        return request.then(
-          (r) => r.pruned,
-          () => undefined,
-        )
+        return request.then((r) => r.pruned, failed(undefined))
       },
     }),
     defineFunction({
@@ -288,7 +289,7 @@ export default defineModule({
       args: [arg.string(), arg.string(), arg.enum(Object.keys(activityProps)).optional(), arg.string().optional()],
       run: async (ctx, g, u, prop, sep) => {
         const activities = presence(await loadMember(ctx, "$memberActivity", g, u))?.activities
-        return join(
+        return list(
           activities?.map((a) => (prop ? activityProps[prop]?.(a, sep) : a.name)),
           sep,
         )
@@ -311,11 +312,11 @@ export default defineModule({
       run: async (ctx, g, u, sep, int) => {
         const l = await loadMember(ctx, "$memberPerms", g, u)
         const bits = memberPerms(l.guild, l.member)
-        return int ? bits : join(flagNames(PermissionFlagsBits, bits), sep)
+        return int ? bits : list(flagNames(PermissionFlagsBits, bits), sep)
       },
     }),
-    listGetter("$memberFlags", (l, sep) => join(flagNames(GuildMemberFlags, l.member.flags), sep)),
-    listGetter("$memberRoles", (l, sep) => join(l.member.roles, sep)),
+    listGetter("$memberFlags", (l, sep) => list(flagNames(GuildMemberFlags, l.member.flags), sep)),
+    listGetter("$memberRoles", (l, sep) => list(l.member.roles, sep)),
     listGetter("$platform", (l, sep) => memberProps.platform?.(l, sep)),
     getter("$memberRawData", (l) => l.member as unknown as Out),
     getter("$memberHighestRoleID", (l) => memberRoles(l.guild, l.member).at(-1)?.id ?? l.guild.id),

@@ -45,13 +45,23 @@ const deadline = (cancel?: AbortSignal, timeout?: number): AbortSignal | undefin
 
 export const callLimits = { frames: 500 }
 
+export const limitError = (message: string, span?: Span): DefeatError =>
+  new DefeatError(message, span, undefined, { code: "limit" })
+
+const forkHooks: ((from: Ctx, to: Ctx) => void)[] = []
+
+export const onFork = (hook: (from: Ctx, to: Ctx) => void): void => {
+  forkHooks.push(hook)
+}
+
 interface Budget {
   steps: number
   bytes: number
+  blocked: number
 }
 
 export class Ctx {
-  private budget: Budget = { steps: 0, bytes: 0 }
+  private budget: Budget = { steps: 0, bytes: 0, blocked: 0 }
   depth = 0
   frames = 0
   readonly started = performance.now()
@@ -85,6 +95,15 @@ export class Ctx {
     return this.deadlineAt - performance.now()
   }
 
+  blocking<T>(limit: number, fn: (left: number) => T): T {
+    const started = performance.now()
+    try {
+      return fn(Math.min(this.remaining(), limit - this.budget.blocked))
+    } finally {
+      this.budget.blocked += performance.now() - started
+    }
+  }
+
   get resources(): Resources {
     return this.env.resources
   }
@@ -107,6 +126,7 @@ export class Ctx {
     }
     for (const [k, v] of this.functions) c.functions.set(k, v)
     if (options.shareSteps) c.budget = this.budget
+    for (const hook of forkHooks) hook(this, c)
     return c
   }
 
@@ -115,12 +135,11 @@ export class Ctx {
   }
 
   step(span?: Span): void {
-    if (++this.budget.steps > this.limits.maxSteps) {
-      throw new DefeatError(`Step limit of ${this.limits.maxSteps} exceeded`, span)
-    }
-    if (this.limits.signal?.aborted) throw new DefeatError("Run aborted", span)
+    if (++this.budget.steps > this.limits.maxSteps)
+      throw limitError(`Step limit of ${this.limits.maxSteps} exceeded`, span)
+    if (this.limits.signal?.aborted) throw limitError("Run aborted", span)
     if (performance.now() > this.deadlineAt)
-      throw new DefeatError(`Run aborted: over its time limit of ${this.env.timeout} ms`, span)
+      throw limitError(`Run aborted: over its time limit of ${this.env.timeout} ms`, span)
   }
 }
 

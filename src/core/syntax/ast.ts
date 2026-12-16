@@ -44,8 +44,9 @@ export function locate(source: string, offset: number): { line: number; col: num
 export class DefeatError extends Error {
   readonly span?: Span
   readonly reason: string
+  readonly code?: string
 
-  constructor(message: string, span?: Span, source?: string, options?: ErrorOptions) {
+  constructor(message: string, span?: Span, source?: string, options?: ErrorOptions & { code?: string }) {
     const reason = message
     if (span && source !== undefined) {
       const { line, col } = locate(source, span.start)
@@ -55,5 +56,6 @@ export class DefeatError extends Error {
     this.name = "DefeatError"
     this.span = span
     this.reason = reason
+    this.code = options?.code
   }
 }

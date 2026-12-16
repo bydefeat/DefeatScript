@@ -1,4 +1,4 @@
-import type { APIGuildMember, APIMessage, APIWebhook } from "discord-api-types/v10"
+import { type APIGuildMember, type APIMessage, type APIWebhook, ChannelFlags } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule, then } from "@/core"
 import { contextChannel, contextGuild, contextUser, discord } from "@/discord/data"
 import manage from "@/discord/modules/channel/manage"
@@ -18,7 +18,6 @@ import {
   isId,
   isThread,
   isVoice,
-  list,
   listGetter,
   maybe,
   permNames,
@@ -28,7 +27,8 @@ import {
   voiceStates,
   webhookProp,
 } from "@/discord/shared/channel"
-import { plain, snowflakeTime } from "@/discord/views"
+import { paginate } from "@/discord/shared/paginate"
+import { flagNames, list, plain, snowflakeTime } from "@/discord/views"
 
 const types = enumOf("ChannelType")
 
@@ -101,11 +101,7 @@ export default defineModule({
       args: [arg.string()],
       run: (ctx, id) => isId(id) && discord(ctx).client.cache.channels.has(id),
     }),
-    listGetter("$channelFlags", (c) => {
-      const flags = c.flags ?? 0
-      const values = [1, 2, 4, 16, 32, 128, 256, 512, 32768, 131072, 2097152]
-      return enumOf("ChannelFlags").filter((_, i) => flags & (values[i] ?? 0))
-    }),
+    listGetter("$channelFlags", (c) => flagNames(ChannelFlags, c.flags)),
     getter("$channelFull", (c, ctx) => full(ctx, c)),
     getter("$channelGuildID", (c) => c.guild_id),
     permCheck("$channelHasAnyPerms", true),
@@ -151,7 +147,12 @@ export default defineModule({
       if (isThread(c)) return getThreadMembers(ctx, c)
       if (!c.guild_id) return undefined
       const guild = await client.fetchGuild(c.guild_id)
-      const members = await client.rest.request<APIGuildMember[]>("GET", `/guilds/${c.guild_id}/members?limit=1000`)
+      const members = await paginate<APIGuildMember>(
+        client.rest,
+        `/guilds/${c.guild_id}/members`,
+        1000,
+        (m) => m.user?.id ?? "",
+      )
       return members.filter((m) => computePerms(guild, c, m) & bit("ViewChannel")).map((m) => m.user?.id ?? "")
     }),
     getter("$channelNSFW", (c) => c.nsfw ?? false),

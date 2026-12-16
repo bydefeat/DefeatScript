@@ -1,6 +1,6 @@
 import { arg, defineFunction, defineModule } from "@/core/define"
 import { guardedFetch, readBody } from "@/core/net"
-import type { Ctx } from "@/core/runtime/run"
+import { type Ctx, onFork } from "@/core/runtime/run"
 import type { Value } from "@/core/runtime/value"
 import { encode } from "@/core/stdlib/crypto"
 import { quoteBigIntegers } from "@/core/stdlib/json"
@@ -15,6 +15,14 @@ interface Http {
 }
 
 const states = new WeakMap<Ctx, Http>()
+onFork((from, to) => {
+  const s = states.get(from)
+  if (!s) return
+  const form = s.form && new FormData()
+  for (const [key, value] of s.form ?? []) form?.append(key, value)
+  states.set(to, { ...s, headers: { ...s.headers }, form })
+})
+
 const http = (ctx: Ctx) => {
   const state = states.get(ctx) ?? { headers: {} }
   states.set(ctx, state)
@@ -90,16 +98,7 @@ export default defineModule({
         if ((body !== undefined || form !== undefined) && /^(get|head)$/i.test(method))
           throw new DefeatError(`$httpRequest: a ${method.toUpperCase()} request cannot have a body`)
         const started = performance.now()
-        const res = await guardedFetch(
-          url,
-          { method, headers, body: body ?? form },
-          ctx.env.net,
-          ctx.limits.signal,
-        ).catch((e) => {
-          if (e instanceof DefeatError) throw e
-          return undefined
-        })
-        if (!res) return undefined
+        const res = await guardedFetch(url, { method, headers, body: body ?? form }, ctx.env.net, ctx.limits.signal)
         http(ctx).response = { headers: res.headers, ping: performance.now() - started }
         ctx.scope.set(variable ?? "result", await decode(ctx, res, contentType))
         return res.status

@@ -204,7 +204,7 @@ export class VoiceConnection {
     if (!resume)
       this.dave = new DaveSession(
         this.client.user?.id ?? "0",
-        this.channel ?? "0",
+        this.pending?.channel ?? this.channel ?? "0",
         (op, d) => this.send(op, d),
         (op, data) => {
           if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(Uint8Array.of(op, ...data))

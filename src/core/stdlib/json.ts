@@ -100,7 +100,7 @@ const update = (ctx: Ctx, keys: string[], value: Value | undefined): boolean => 
     ctx.scope.set(name, value)
     return true
   }
-  const root = ctx.scope.get(name)
+  const root = ctx.scope.get(name) ?? (value === undefined ? undefined : {})
   const parent = path.length > 1 ? getPath(root ?? null, path.slice(0, -1)) : root
   if (!isContainer(parent)) return false
   if (value === undefined && child(parent, path.at(-1) as string) === undefined) return false

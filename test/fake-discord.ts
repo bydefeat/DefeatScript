@@ -33,6 +33,7 @@ export function fakeDiscord() {
         })
       }
       const route = routes.get(`${req.method} ${url.pathname.slice(4)}`)
+      if (typeof route === "function") return Response.json(route(url))
       if (route !== undefined) return route === null ? new Response(null, { status: 204 }) : Response.json(route)
       if (url.pathname === "/api/gateway/bot")
         return Response.json({

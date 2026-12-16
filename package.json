@@ -1,6 +1,6 @@
 {
   "name": "@bydefeat/defeatscript",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Lightweight, fast scripting language for Discord bots. Bun-first, runs on Node and Deno.",
   "type": "module",
   "license": "LGPL-3.0-or-later",

@@ -65,10 +65,7 @@ export default defineModule({
       if (s.user || !s.guild_id) return s.user?.id
       return discord(ctx)
         .client.rest.request<APISticker>("GET", `/guilds/${s.guild_id}/stickers/${s.id}`)
-        .then(
-          (x) => x.user?.id,
-          () => undefined,
-        )
+        .then((x) => x.user?.id, failed(undefined))
     }),
     defineFunction({
       name: "$addSticker",

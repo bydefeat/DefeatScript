@@ -9,6 +9,14 @@ export const snowflakeTime = (id: string) => Number((BigInt(id) >> 22n) + EPOCH)
 
 export const plain = (v: unknown) => v as Value
 
+export const list = (a: readonly unknown[] | null | undefined, sep?: string): Value =>
+  a == null ? null : sep === undefined ? plain(a) : a.join(sep)
+
+export const flagNames = (flags: object, value: number | bigint | string | null | undefined) =>
+  Object.entries(flags)
+    .filter(([k, v]) => Number.isNaN(Number(k)) && BigInt(v) !== 0n && (BigInt(value ?? 0) & BigInt(v)) === BigInt(v))
+    .map(([k]) => k)
+
 export const avatarURL = (u: APIUser) =>
   u.avatar
     ? `${CDN}/avatars/${u.id}/${u.avatar}.${u.avatar.startsWith("a_") ? "gif" : "png"}?size=1024`

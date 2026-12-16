@@ -2,6 +2,7 @@ import { arg, defineFunction, defineModule, type Value } from "@/core"
 import { auditReason, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import { interactionOf } from "@/discord/interactions"
+import { list } from "@/discord/views"
 
 export default defineModule({
   name: "command",
@@ -34,10 +35,12 @@ export default defineModule({
       name: "$commandNames",
       args: [arg.string(), arg.string().optional()],
       run: (ctx, type, sep) =>
-        discord(ctx)
-          .client.commands.filter((c) => c.type === type && c.command.name)
-          .map((c) => c.command.name)
-          .join(sep || ", "),
+        list(
+          discord(ctx)
+            .client.commands.filter((c) => c.type === type && c.command.name)
+            .map((c) => c.command.name),
+          sep,
+        ),
     }),
     defineFunction({
       name: "$deleteCommand",

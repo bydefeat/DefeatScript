@@ -44,7 +44,7 @@ test("member getters use roles, presence and voice state", async () => {
   const { discord } = await setup(
     "$memberDisplayName $memberHighestRoleID $isBannable $isModeratable $hasPerms[;;BanMembers] $status $memberCustomStatus $isMuted $voiceID $platform $memberRoles[;;|]",
   )
-  expect((await reply(discord, "!t"))?.content).toBe("vani 11 true false false idle hi true 700 desktop 11")
+  expect((await reply(discord, "!t"))?.content).toBe('vani 11 true false false idle hi true 700 ["desktop"] 11')
 })
 
 test("member actions add roles one by one, ban and report failures as false", async () => {

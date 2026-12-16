@@ -17,7 +17,7 @@ import type { FileUpload } from "@/discord/container"
 import { auditReason, contextGuild, discord } from "@/discord/data"
 import { enums } from "@/discord/enums"
 import { dataURI } from "@/discord/shared/message"
-import { CDN, plain, snowflakeTime } from "@/discord/views"
+import { CDN, list, plain, snowflakeTime } from "@/discord/views"
 
 export type Guild = APIGuild & {
   channels?: APIChannel[]
@@ -56,9 +56,6 @@ export const request = <T = unknown>(
 import { ok } from "@/discord/failures"
 
 export { ok }
-
-export const list = (items: unknown[], sep?: string): Value =>
-  sep === undefined ? plain(items) : items.map((x) => (x == null ? "" : String(x))).join(sep)
 
 export const pick = <T>(props: Props<T>, item: T | undefined, prop?: string, sep?: string): Value => {
   if (!item) return null

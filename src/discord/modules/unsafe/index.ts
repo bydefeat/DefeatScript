@@ -2,7 +2,17 @@ import { exec } from "node:child_process"
 import { inspect, promisify } from "node:util"
 import type { APIEmoji, APIMessage, APIRole, APISticker } from "discord-api-types/v10"
 import { Routes } from "discord-api-types/v10"
-import { arg, type Ctx, compile, DefeatError, defineFunction, defineModule, Signal, type Value } from "@/core"
+import {
+  arg,
+  type Ctx,
+  compile,
+  DefeatError,
+  defineFunction,
+  defineModule,
+  type Program,
+  Signal,
+  type Value,
+} from "@/core"
 import { discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 
@@ -73,10 +83,20 @@ export default defineModule({
     defineFunction({
       name: "$eval",
       tier: "unsafe",
+      description:
+        "Compiles and runs text as DefeatScript. Unsafe functions are refused in it unless the second argument is true and allowUnsafe is on",
       args: [arg.string(), arg.bool().optional()],
-      run: (ctx, code) => {
+      run: (ctx, code, unsafe) => {
         const { client } = discord(ctx)
-        return compile(code, client.registry, { sandbox: client.options.sandbox }).code(ctx)
+        const options = unsafe ? client.compileOptions : { sandbox: client.options.sandbox }
+        let program: Program
+        try {
+          program = compile(code, client.registry, options)
+        } catch (e) {
+          if (e instanceof DefeatError) throw e
+          throw new DefeatError(e instanceof Error ? e.message : String(e), undefined, undefined, { cause: e })
+        }
+        return program.code(ctx)
       },
     }),
     defineFunction({
