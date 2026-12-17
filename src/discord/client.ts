@@ -330,6 +330,16 @@ export class DefeatClient {
     const options = this.runOptions(data)
     if (!this.options.sandbox) return withRun(() => run(program, options))
     const tenant = this.tenantOf(data)
+    options.enter = () => {
+      const leave = this.quotas.enter(tenant)
+      try {
+        this.quotas.timerTick(tenant)
+      } catch (e) {
+        leave()
+        throw e
+      }
+      return leave
+    }
     return withTenant(tenant, () => {
       const leave = this.quotas.enter(tenant)
       let result: MaybePromise<string | null>

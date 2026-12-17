@@ -150,6 +150,7 @@ const schedule = (kind: "timeout" | "interval") =>
         throw new DefeatError(`Too many timers running (limit ${Resources.limits.timers}); clear some first`)
       const scope = ctx.scope
       let running = false
+      let refused = false
       const tick = async () => {
         const forget = () => {
           timers.all.delete(id)
@@ -161,6 +162,15 @@ const schedule = (kind: "timeout" | "interval") =>
         }
         if (kind === "timeout") forget()
         if (running) return
+        let leave: (() => void) | undefined
+        try {
+          leave = ctx.env.enter?.()
+        } catch (e) {
+          if (!refused) ctx.onError?.(e)
+          refused = true
+          return
+        }
+        refused = false
         running = true
         const forked = ctx.fork({ scope, detached: true })
         await Promise.resolve()
@@ -168,6 +178,7 @@ const schedule = (kind: "timeout" | "interval") =>
           .catch((e) => ctx.onError?.(e))
           .finally(() => {
             running = false
+            leave?.()
           })
       }
       const id = kind === "timeout" ? setTimeout(tick, ms) : setInterval(tick, Math.max(ms, 10))

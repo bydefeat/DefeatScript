@@ -10,6 +10,7 @@ export interface TenantLimits {
   storeBytes: number
   schedules: number
   invalidRequests: number
+  timerTicks: number
 }
 
 export const defaultTenantLimits: TenantLimits = {
@@ -20,10 +21,11 @@ export const defaultTenantLimits: TenantLimits = {
   storeBytes: 10 * 1024 * 1024,
   schedules: 100,
   invalidRequests: 1_000,
+  timerTicks: 120,
 }
 
 export type QuotaKind =
-  "requests" | "gatewayCommands" | "runs" | "storeKeys" | "storeBytes" | "schedules" | "invalidRequests"
+  "requests" | "gatewayCommands" | "runs" | "storeKeys" | "storeBytes" | "schedules" | "invalidRequests" | "timerTicks"
 
 const INVALID_WINDOW = 10 * 60_000
 
@@ -35,6 +37,7 @@ interface Minute {
 interface Usage {
   requests: Minute
   gatewayCommands: Minute
+  timerTicks: Minute
   runs: number
   invalidStart: number
   invalid: number
@@ -65,6 +68,7 @@ export class Quotas {
       u = {
         requests: { start: 0, count: 0 },
         gatewayCommands: { start: 0, count: 0 },
+        timerTicks: { start: 0, count: 0 },
         runs: 0,
         invalidStart: 0,
         invalid: 0,
@@ -79,7 +83,7 @@ export class Quotas {
     throw new DefeatError(`${who}'s scripts ${what}: the sandbox quota is reached`)
   }
 
-  private minute(u: Usage, kind: "requests" | "gatewayCommands", now: number): Minute {
+  private minute(u: Usage, kind: "requests" | "gatewayCommands" | "timerTicks", now: number): Minute {
     const m = u[kind]
     if (now - m.start >= 60_000) {
       m.start = now
@@ -106,6 +110,13 @@ export class Quotas {
         tenant,
         `sent ${this.limits.gatewayCommands} gateway commands (voice, member requests) within a minute`,
       )
+    m.count++
+  }
+
+  timerTick(tenant: Tenant): void {
+    const m = this.minute(this.of(tenant), "timerTicks", Date.now())
+    if (m.count >= this.limits.timerTicks)
+      this.refuse(tenant, `ran ${this.limits.timerTicks} timer ticks ($setTimeout, $setInterval) within a minute`)
     m.count++
   }
 
@@ -140,6 +151,7 @@ export class Quotas {
     switch (kind) {
       case "requests":
       case "gatewayCommands":
+      case "timerTicks":
         return Date.now() - u[kind].start < 60_000 ? u[kind].count : 0
       case "runs":
         return u.runs

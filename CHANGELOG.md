@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0
+
+- Sandbox: each guild runs at most 120 `$setTimeout` and `$setInterval` ticks a minute (`tenantLimits.timerTicks`, also in `$sandboxUsage`/`$sandboxLimit`), and each tick counts against `runs` while it runs. Before, ticks were not counted at all: each got a fresh 100 000-step budget, so a guild's 1 000 timers could keep the CPU busy without end and hold 1 000 runs at once while its commands were held to 25. A tick past either quota is skipped and reported to `onError` once until one of its ticks runs again; the interval stays set and carries on when the quota frees. A refused `$setTimeout` does not run.
+
 ## 1.3.0
 
 - The variables, arrays and JSON of one run hold at most `memoryLimit` characters in all (new client and `run()` option; 64 million by default, 32 million under `sandbox`). Before, a script could keep any number of 10-million-character values, so `$arrayCreate[a]$loop[1000;$arrayPush[a;$repeat[x;10000000]]]` ran the bot out of memory. Past the limit the run fails with a `limit` error that `$try` does not catch.

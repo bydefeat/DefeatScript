@@ -274,7 +274,7 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 | `allowUnsafe` | `false` | Allow `unsafe` functions: files, processes, `$exec`, `$eval` of JavaScript. |
 | `allowPrivateNetwork` | `false` | Let scripts reach localhost, LAN and link-local addresses with `$httpRequest`, `$ws`, image and audio URLs. Off by default, because a script could otherwise read cloud metadata or the host's own services. |
 | `sandbox` | `false` | Confine every script to the guild it runs for, see below. |
-| `tenantLimits` | see below | Under `sandbox`: `{ requests, gatewayCommands, runs, storeKeys, storeBytes, schedules, invalidRequests }` each guild (and each DM) may use. `Infinity` turns one off. |
+| `tenantLimits` | see below | Under `sandbox`: `{ requests, gatewayCommands, runs, storeKeys, storeBytes, schedules, invalidRequests, timerTicks }` each guild (and each DM) may use. `Infinity` turns one off. |
 | `timeout` | none (60 000 under `sandbox`) | Milliseconds one script run may take. Timers and `$async` code get the same budget for each of their runs. `0` turns it off. |
 | `memoryLimit` | 64 000 000 (32 000 000 under `sandbox`) | Characters one run may hold in its variables, arrays and JSON. |
 | `restrictions` | none | `{ userIDs?, guildIDs? }`: only these users or guilds can use the bot. |
@@ -329,13 +329,14 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
     | --- | --- | --- |
     | `requests` | 300 Discord requests a minute | the request fails, like any refused request (`$lastError` says why) |
     | `gatewayCommands` | 20 gateway commands a minute (voice joins and leaves, member requests) | the function fails |
-    | `runs` | 25 script runs at once | the run is refused and reported to `onError` |
+    | `runs` | 25 script runs at once, each `$setTimeout` and `$setInterval` tick included | the run is refused and reported to `onError` |
     | `storeKeys` | 10 000 stored keys | the write fails |
     | `storeBytes` | 10 MB of stored keys and values | the write fails |
     | `schedules` | 100 schedules waiting (`$schedule`) | `$schedule` fails |
     | `invalidRequests` | 1 000 of its requests refused by Discord (401, 403, 429) in 10 minutes | its requests fail until the 10 minutes are over, so one guild cannot bring the whole bot near Discord's IP ban |
+    | `timerTicks` | 120 `$setTimeout` and `$setInterval` ticks a minute | the tick is skipped and reported to `onError` once until one of its ticks runs again; an interval stays set and carries on when the minute is over, a `$setTimeout` does not run. A tick refused by `runs` is handled the same way |
 
-    `$sandboxUsage[requests|gatewayCommands|runs|storeKeys|storeBytes|schedules|invalidRequests]` and `$sandboxLimit[...]` let a server's scripts see where they stand. Store quotas cover the client's `store`; DefeatDB keeps its own data within the same limits, counted separately.
+    `$sandboxUsage[requests|gatewayCommands|runs|storeKeys|storeBytes|schedules|invalidRequests|timerTicks]` and `$sandboxLimit[...]` let a server's scripts see where they stand. Store quotas cover the client's `store`; DefeatDB keeps its own data within the same limits, counted separately.
 
 ## Command line
 

@@ -35,6 +35,7 @@ export interface CtxEnv {
   net: NetPolicy
   cancel?: AbortSignal
   timeout?: number
+  enter?: () => () => void
 }
 
 const deadline = (cancel?: AbortSignal, timeout?: number): AbortSignal | undefined => {
@@ -230,6 +231,7 @@ export interface RunOptions extends Partial<Limits> {
   net?: Partial<NetPolicy>
   timeout?: number
   memoryLimit?: number
+  enter?: () => () => void
 }
 
 export function run(program: Program, options: RunOptions = {}): MaybePromise<string | null> {
@@ -249,6 +251,7 @@ export function run(program: Program, options: RunOptions = {}): MaybePromise<st
       net: { ...defaultNet, ...options.net },
       cancel: options.signal,
       timeout: options.timeout,
+      enter: options.enter,
     },
   )
   return then(program.code(ctx), (r) => {

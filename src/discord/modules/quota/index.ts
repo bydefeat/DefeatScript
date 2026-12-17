@@ -12,6 +12,7 @@ const KINDS = [
   "storeBytes",
   "schedules",
   "invalidRequests",
+  "timerTicks",
 ] as const
 
 export default defineModule({
