@@ -89,6 +89,8 @@ export const defineExtension = (extension: Extension): Extension => extension
 
 export type DispatchListener = (event: string, data: unknown, shard: number) => void
 
+export type VoiceGuard = (guild: string) => string | undefined
+
 export interface ClientOptions {
   token: string
   prefixes?: string[]
@@ -105,6 +107,7 @@ export interface ClientOptions {
   prefixCaseInsensitive?: boolean
   shards?: number | "auto"
   timeout?: number
+  memoryLimit?: number
   respondOnEdit?: number
   restrictions?: { userIDs?: string[]; guildIDs?: string[] }
   trackInvites?: boolean
@@ -125,6 +128,7 @@ export class DefeatClient {
   readonly cache = new Cache()
   readonly commands: CompiledCommand[] = []
   readonly listeners = new Set<DispatchListener>()
+  readonly voiceGuards = new Set<VoiceGuard>()
   private readonly timers = new Set<ReturnType<typeof setTimeout>>()
   readonly scriptTimers = new Resources()
   private readonly tenantResources = new Map<string, Resources>()
@@ -226,24 +230,31 @@ export class DefeatClient {
   }
 
   login(): Promise<void> {
-    this.loggingIn ??= this.connect().catch((e) => {
-      this.destroy()
+    const signal = this.lifetime.signal
+    this.loggingIn ??= this.connect(signal).catch((e) => {
+      if (!signal.aborted) this.destroy()
       throw e
     })
     return this.loggingIn
   }
 
-  private async connect(): Promise<void> {
+  private async connect(signal: AbortSignal): Promise<void> {
+    const destroyed = () => new Error("The client was destroyed while logging in")
     for (const e of this.options.extensions ?? []) {
       await e.setup?.(this)
+      if (signal.aborted) {
+        await e.destroy?.(this)
+        throw destroyed()
+      }
       this.started.push(e)
     }
-    if (typeof this.options.commands === "string") this.addCommands(...(await loadCommands(this.options.commands)))
+    if (typeof this.options.commands === "string") this.replaceFileCommands(await loadCommands(this.options.commands))
     const gateway = await this.rest.request<{
       url: string
       shards?: number
       session_start_limit?: { max_concurrency: number }
     }>("GET", "/gateway/bot")
+    if (signal.aborted) throw destroyed()
     const wanted = this.options.shards
     const total = typeof wanted === "number" ? wanted : (gateway.shards ?? 1)
     const concurrency = gateway.session_start_limit?.max_concurrency ?? 1
@@ -255,6 +266,7 @@ export class DefeatClient {
         reject(new Error(`No READY from ${total - ready.size} of ${total} shard(s) within ${wait} ms`))
       }, wait)
       this.timers.add(timer)
+      signal.addEventListener("abort", () => reject(destroyed()), { once: true })
       for (let id = 0; id < total; id++) {
         const shard = new Gateway({
           token: this.options.token,
@@ -286,7 +298,14 @@ export class DefeatClient {
           },
         })
         this.gateways.push(shard)
-        setTimeout(() => shard.connect(), Math.floor(id / concurrency) * 5000)
+        const wave = setTimeout(
+          () => {
+            this.timers.delete(wave)
+            shard.connect()
+          },
+          Math.floor(id / concurrency) * 5000,
+        )
+        this.timers.add(wave)
       }
     })
   }
@@ -335,7 +354,10 @@ export class DefeatClient {
 
   gatewaySend(op: number, d: unknown, shard?: number): void {
     const tenant = this.options.sandbox ? currentTenant() : undefined
-    if (tenant) checkGateway(tenant, op, d)
+    if (tenant) {
+      checkGateway(tenant, op, d, (id) => this.cache.raw.channels.get(id)?.guild_id)
+      this.quotas.gatewayCommand(tenant)
+    }
     const guild = (d as { guild_id?: string } | null)?.guild_id
     const target = shard ?? (guild ? this.shardFor(guild) : undefined)
     for (const g of this.gateways) if (target === undefined || g.shardId === target) g.send(op, d)
@@ -389,6 +411,7 @@ export class DefeatClient {
       net: this.netPolicy,
       signal: this.lifetime.signal,
       timeout: this.options.timeout ?? (this.options.sandbox ? 60_000 : undefined),
+      memoryLimit: this.options.memoryLimit ?? (this.options.sandbox ? 32_000_000 : undefined),
     }
   }
 

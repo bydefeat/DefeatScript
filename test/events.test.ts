@@ -90,7 +90,7 @@ describe("lifecycle events", () => {
     })
     await waitFor(() => seen.some((s) => s.type === "shardReady"))
     discord.raw({ op: 7, d: null })
-    await waitFor(() => seen.some((s) => s.type === "shardReconnecting"))
+    await waitFor(() => seen.some((s) => s.type === "shardReconnecting") && discord.sockets.length === 2)
     discord.sockets[1]?.close(4000)
     await waitFor(() => seen.some((s) => s.type === "shardDisconnect"))
     expect(seen.some((s) => s.type === "debug")).toBe(true)

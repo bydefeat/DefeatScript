@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0
+
+- The variables, arrays and JSON of one run hold at most `memoryLimit` characters in all (new client and `run()` option; 64 million by default, 32 million under `sandbox`). Before, a script could keep any number of 10-million-character values, so `$arrayCreate[a]$loop[1000;$arrayPush[a;$repeat[x;10000000]]]` ran the bot out of memory. Past the limit the run fails with a `limit` error that `$try` does not catch.
+- `$loop` and `$while` stop as soon as their output passes 10 million characters, instead of building it in full and checking it at the end.
+- Checking a script with many errors takes linear time: each error used to scan the source from the start for its line and column. Operators in a condition after an escaped character (`$if[\[ab == c;...]`) are located at their real place.
+- Sandbox: each guild sends at most 20 gateway commands a minute (`tenantLimits.gatewayCommands`, also in `$sandboxUsage`/`$sandboxLimit`). Before, one guild could fill a shard's queue with `$leaveVC` in a loop and hold back every other guild's voice commands for hours.
+- Sandbox: `$joinVC` refuses a voice channel of another guild. A DM's scripts see only their own DM channel in the cache, not the other users' DMs. Refused webhook and invite lookups count against the guild's `invalidRequests`.
+- `$schedule` refuses a name over 200 characters and a `$useChannel` that is not a channel ID, so a schedule cannot store megabytes outside the store quota.
+- Extensions can claim a guild's voice connection through `client.voiceGuards` (`(guildId) => string | undefined`). While one returns a name, `$joinVC` and `$leaveVC` fail there instead of breaking the extension's connection.
+- `client.destroy()` during `login()` stops the login: no shard connects afterwards, `login()` rejects instead of waiting forever, and logging in again opens one session, not two. Logging in again after `destroy()` loads a command folder once instead of adding every command a second time. Shards still waiting to connect no longer keep the process alive after `destroy()`.
+- Gateway: a reconnect request (op 7) or a resumable invalid session (op 9) backs off like a lost connection instead of reconnecting at once in a loop. The 115 commands a minute hold for any 60 seconds, not per fixed window, and commands wait until identify or resume is sent.
+- A global rate limit no longer delays interaction callbacks, which Discord does not count against it.
+
 ## 1.2.1
 
 - Voice (DAVE): a member joining or leaving during an epoch transition no longer leaves the bot's audio undecryptable until the next transition.

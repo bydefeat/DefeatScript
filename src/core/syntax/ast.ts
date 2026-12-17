@@ -29,16 +29,27 @@ export type Expr =
   | { kind: "unary"; op: "!"; operand: Expr; span: Span }
   | { kind: "binary"; op: BinaryOp; left: Expr; right: Expr; span: Span }
 
+let indexed: { source: string; starts: number[] } | undefined
+
+const lineStarts = (source: string): number[] => {
+  if (indexed?.source === source) return indexed.starts
+  const starts = [0]
+  for (let i = source.indexOf("\n"); i !== -1; i = source.indexOf("\n", i + 1)) starts.push(i + 1)
+  indexed = { source, starts }
+  return starts
+}
+
 export function locate(source: string, offset: number): { line: number; col: number } {
-  let line = 1
-  let lineStart = 0
-  for (let i = 0; i < offset && i < source.length; i++) {
-    if (source.charCodeAt(i) === 10) {
-      line++
-      lineStart = i + 1
-    }
+  const starts = lineStarts(source)
+  const at = Math.min(offset, source.length)
+  let lo = 0
+  let hi = starts.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if ((starts[mid] as number) <= at) lo = mid
+    else hi = mid - 1
   }
-  return { line, col: offset - lineStart + 1 }
+  return { line: lo + 1, col: offset - (starts[lo] as number) + 1 }
 }
 
 export class DefeatError extends Error {

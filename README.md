@@ -274,8 +274,9 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 | `allowUnsafe` | `false` | Allow `unsafe` functions: files, processes, `$exec`, `$eval` of JavaScript. |
 | `allowPrivateNetwork` | `false` | Let scripts reach localhost, LAN and link-local addresses with `$httpRequest`, `$ws`, image and audio URLs. Off by default, because a script could otherwise read cloud metadata or the host's own services. |
 | `sandbox` | `false` | Confine every script to the guild it runs for, see below. |
-| `tenantLimits` | see below | Under `sandbox`: `{ requests, runs, storeKeys, storeBytes, schedules, invalidRequests }` each guild (and each DM) may use. `Infinity` turns one off. |
+| `tenantLimits` | see below | Under `sandbox`: `{ requests, gatewayCommands, runs, storeKeys, storeBytes, schedules, invalidRequests }` each guild (and each DM) may use. `Infinity` turns one off. |
 | `timeout` | none (60 000 under `sandbox`) | Milliseconds one script run may take. Timers and `$async` code get the same budget for each of their runs. `0` turns it off. |
+| `memoryLimit` | 64 000 000 (32 000 000 under `sandbox`) | Characters one run may hold in its variables, arrays and JSON. |
 | `restrictions` | none | `{ userIDs?, guildIDs? }`: only these users or guilds can use the bot. |
 | `allowBots` | `false` | Let messages from bots run commands. |
 | `respondOnEdit` | none | Milliseconds after a message is sent during which editing it runs its command again. |
@@ -301,6 +302,7 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
   - No call returns, and no text joins into, a string over 10 million characters or an array over 1 million items. No variable holds a longer array either (`$textSplit`, `$arrayConcat`, `$arrayPush`...). `$inflate` stops at that size while it unpacks, and big integers stop at about 24 000 digits (`$separateBigint` too).
   - Text is checked while it is built, not after: an array that holds the same array many times over, written as JSON, and a replacement such as `$replaceRegex[...;$&$&$&...]` stop as soon as they pass the limit.
   - One run and its `$async` code hold at most 64 MiB of buffers in all (16 MiB each).
+  - The variables, arrays and JSON of one run hold at most `memoryLimit` characters in all (64 million, 32 million under `sandbox`); each array item counts one more. Past it the run fails with a `limit` error.
   - `$log`, `$chalkLog` and `$logger` write at most 4 000 characters per call, and drop terminal escape sequences and control characters from the script's text.
 - **Network.**
   - Every URL a script fetches is checked after DNS resolution, and checked again on every redirect.
@@ -312,9 +314,9 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 - **Regex.** A JavaScript regex cannot be interrupted. Patterns like `(a+)+$`, `(a|a)*$` or `\w*\w*\w*x` take exponential or high polynomial time on text that almost matches. `$replaceRegex` therefore runs any pattern that can backtrack (one with `*`, `+`, `?`, `{` or `|`), on text of any length, in a worker thread, and so does any long pattern over long text (text length times pattern length over 10 million). Starting a worker is not counted against the limit. The bot waits for that worker at most `regexLimits.timeout` (250 ms, exported from `@bydefeat/defeatscript/core`) or what is left of the run's `timeout`, then stops it and reports an error. Where worker threads are unavailable it falls back to refusing nested quantifiers.
 - **Sandbox.** With `sandbox: true` each guild's scripts act as if the bot were only in that guild:
   - Discord requests and gateway commands must target that guild. This includes the script's reply and its `$deleteIn`, and scheduled code, which runs as the guild that scheduled it.
-  - Channels named in a request body must be that guild's too: a reply or forward's `message_reference`, a voice move's or stage's `channel_id`, and a follow's `webhook_channel_id`.
+  - Channels named in a request body must be that guild's too: a reply or forward's `message_reference`, a voice move's or stage's `channel_id`, and a follow's `webhook_channel_id`. `$joinVC` joins only the guild's own voice channels.
   - DM channels take only a new message, typing and a look at the channel. Another guild's scripts cannot read a user's DM history with the bot, or edit or delete the bot's messages there.
-  - The cache shows only that guild: `$guildCount`, `$guildNames`, `$botCount`, channel, user and emoji lookups, and so on.
+  - The cache shows only that guild: `$guildCount`, `$guildNames`, `$botCount`, channel, user and emoji lookups, and so on. A DM's scripts see only their own DM channel.
   - Each DM channel is a tenant of its own. `$awaitMessage`, `$awaitComponent`, `$awaitModalSubmit`, collectors and `$paginate` only see events of the script's own guild, or of its own DM.
   - Timers and sockets are kept per guild (and per DM), and invites are checked to belong to the guild before they are deleted.
   - Guild arguments that name another guild are refused.
@@ -326,13 +328,14 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
     | Limit | Default | Past it |
     | --- | --- | --- |
     | `requests` | 300 Discord requests a minute | the request fails, like any refused request (`$lastError` says why) |
+    | `gatewayCommands` | 20 gateway commands a minute (voice joins and leaves, member requests) | the function fails |
     | `runs` | 25 script runs at once | the run is refused and reported to `onError` |
     | `storeKeys` | 10 000 stored keys | the write fails |
     | `storeBytes` | 10 MB of stored keys and values | the write fails |
     | `schedules` | 100 schedules waiting (`$schedule`) | `$schedule` fails |
     | `invalidRequests` | 1 000 of its requests refused by Discord (401, 403, 429) in 10 minutes | its requests fail until the 10 minutes are over, so one guild cannot bring the whole bot near Discord's IP ban |
 
-    `$sandboxUsage[requests|runs|storeKeys|storeBytes|schedules|invalidRequests]` and `$sandboxLimit[...]` let a server's scripts see where they stand. Store quotas cover the client's `store`; DefeatDB keeps its own data within the same limits, counted separately.
+    `$sandboxUsage[requests|gatewayCommands|runs|storeKeys|storeBytes|schedules|invalidRequests]` and `$sandboxLimit[...]` let a server's scripts see where they stand. Store quotas cover the client's `store`; DefeatDB keeps its own data within the same limits, counted separately.
 
 ## Command line
 

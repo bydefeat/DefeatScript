@@ -1,3 +1,4 @@
+import { DefeatError } from "@/core"
 import type { DefeatClient } from "@/discord/client"
 import { VoiceConnection } from "@/discord/voice/connection"
 
@@ -29,6 +30,14 @@ export const destroyVoice = (client: DefeatClient): void => {
 export const getVoice = (client: DefeatClient, guild: string): VoiceConnection | undefined =>
   registry.get(client)?.get(guild)
 
+const unclaimed = (client: DefeatClient, guild: string): void => {
+  for (const guard of client.voiceGuards) {
+    const owner = guard(guild)
+    if (owner)
+      throw new DefeatError(`the bot is in a voice channel in this server through ${owner}, leave it there first`)
+  }
+}
+
 export const joinVoice = async (
   client: DefeatClient,
   guild: string,
@@ -39,6 +48,7 @@ export const joinVoice = async (
   const map = connections(client)
   let connection = map.get(guild)
   if (!connection) {
+    unclaimed(client, guild)
     const created = new VoiceConnection(client, guild)
     created.onDestroy = () => {
       if (map.get(guild) === created) map.delete(guild)
@@ -53,6 +63,9 @@ export const joinVoice = async (
 export const leaveVoice = (client: DefeatClient, guild: string): boolean => {
   const connection = getVoice(client, guild)
   if (connection) connection.destroy()
-  else client.gatewaySend(4, { guild_id: guild, channel_id: null, self_mute: false, self_deaf: false })
+  else {
+    unclaimed(client, guild)
+    client.gatewaySend(4, { guild_id: guild, channel_id: null, self_mute: false, self_deaf: false })
+  }
   return connection !== undefined
 }

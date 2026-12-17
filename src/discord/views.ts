@@ -1,6 +1,6 @@
 import type { APIGuildMember, APIUser } from "discord-api-types/v10"
 import type { Value } from "@/core"
-import { NAMED_COLORS, parseRGBA } from "@/core/stdlib/color"
+import { parseRGBA } from "@/core/stdlib/color"
 
 export const CDN = "https://cdn.discordapp.com"
 const EPOCH = 1420070400000n
@@ -43,8 +43,6 @@ export const memberView = (m: APIGuildMember, guildId: string) =>
     mention: m.user ? `<@${m.user.id}>` : null,
     joinedAt: Date.parse(m.joined_at ?? ""),
   })
-
-export const colorNames = Object.keys(NAMED_COLORS)
 
 export const parseColor = (text: string): number | undefined => {
   const c = parseRGBA(text)

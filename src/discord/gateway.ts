@@ -40,7 +40,8 @@ export class Gateway {
   private failures = 0
   private helloTimer?: ReturnType<typeof setTimeout>
   private retryTimer?: ReturnType<typeof setTimeout>
-  private window = { start: 0, count: 0 }
+  private sent: number[] = []
+  private identified = false
   private backlog: string[] = []
   private flushTimer?: ReturnType<typeof setTimeout>
   static helloTimeout = 20_000
@@ -71,6 +72,7 @@ export class Gateway {
     url.searchParams.set("encoding", "json")
     const ws = new WebSocket(url)
     this.ws = ws
+    this.identified = false
     this.options.onLifecycle?.("debug", `Connecting to ${url.host}${resume ? " (resume)" : ""}`)
     ws.onerror = () => this.options.onLifecycle?.("shardError", { shardId: this.shardId, error: "WebSocket error" })
     ws.onmessage = (e) => {
@@ -125,16 +127,17 @@ export class Gateway {
   private flush(): void {
     clearTimeout(this.flushTimer)
     this.flushTimer = undefined
+    if (!this.identified) return
     const now = Date.now()
-    if (now - this.window.start >= Gateway.commandWindow) this.window = { start: now, count: 0 }
-    while (this.backlog.length && this.window.count < Gateway.commandsPerWindow) {
+    while (this.sent.length && (this.sent[0] as number) <= now - Gateway.commandWindow) this.sent.shift()
+    while (this.backlog.length && this.sent.length < Gateway.commandsPerWindow) {
       const frame = this.backlog.shift() as string
       if (this.ws?.readyState !== WebSocket.OPEN) continue
       this.ws.send(frame)
-      this.window.count++
+      this.sent.push(now)
     }
     if (this.backlog.length)
-      this.flushTimer = setTimeout(() => this.flush(), this.window.start + Gateway.commandWindow - now)
+      this.flushTimer = setTimeout(() => this.flush(), (this.sent[0] as number) + Gateway.commandWindow - now)
   }
 
   private onPayload(payload: GatewayReceivePayload, resume: boolean): void {
@@ -152,6 +155,8 @@ export class Gateway {
             shard: this.options.shard,
           })
         }
+        this.identified = true
+        this.flush()
         return
       }
       case 11:
@@ -162,10 +167,10 @@ export class Gateway {
         this.beat()
         return
       case 7:
-        this.reconnect(true)
+        this.retry(true)
         return
       case 9:
-        if (payload.d) this.reconnect(true)
+        if (payload.d) this.retry(true)
         else {
           this.sessionId = undefined
           this.seq = null
@@ -206,6 +211,12 @@ export class Gateway {
     this.acked = false
     this.sentAt = performance.now()
     this.send(1, this.seq)
+  }
+
+  private retry(resume: boolean): void {
+    const delay = this.backoff()
+    this.failures++
+    this.reconnect(resume, delay)
   }
 
   private reconnect(resume: boolean, delay = 0): void {

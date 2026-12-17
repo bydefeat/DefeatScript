@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises"
 import { VERSION } from "@/core/version"
 import type { FileUpload } from "@/discord/container"
 
@@ -12,8 +13,6 @@ export class DiscordAPIError extends Error {
     this.code = code
   }
 }
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const IDEMPOTENT = new Set(["GET", "HEAD", "PUT", "DELETE", "OPTIONS"])
 const RETRIES = 2
@@ -193,7 +192,8 @@ export class Rest {
       )
     }
     const current = this.queueKey(routeKey(method, path), path)
-    const waitUntil = Math.max(this.globalUntil, this.buckets.get(key) ?? 0, this.buckets.get(current) ?? 0)
+    const global = path.startsWith("/interactions/") ? 0 : this.globalUntil
+    const waitUntil = Math.max(global, this.buckets.get(key) ?? 0, this.buckets.get(current) ?? 0)
     this.buckets.delete(key)
     this.buckets.delete(current)
     if (waitUntil > Date.now()) await sleep(waitUntil - Date.now())

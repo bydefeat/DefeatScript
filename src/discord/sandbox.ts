@@ -35,6 +35,11 @@ export const checkGuild = (tenant: Tenant, guild: string): void => {
 const unknownChannels = new WeakMap<DefeatClient, Map<string, number>>()
 const UNKNOWN_FOR = 60_000
 
+const charge = (client: DefeatClient, tenant: Tenant, e: unknown) => {
+  const status = (e as { status?: number }).status
+  if (status === 401 || status === 403 || status === 429) client.quotas.invalid(tenant)
+}
+
 const channelGuild = async (client: DefeatClient, tenant: Tenant, id: string): Promise<string | null> => {
   const cached = client.cache.raw.channels.get(id)
   if (cached) return cached.guild_id ?? null
@@ -54,15 +59,20 @@ const channelGuild = async (client: DefeatClient, tenant: Tenant, id: string): P
       if (unknown.size >= 10_000) unknown.delete(unknown.keys().next().value as string)
       unknown.set(id, Date.now() + UNKNOWN_FOR)
     }
-    if (status === 401 || status === 403 || status === 429) client.quotas.invalid(tenant)
+    charge(client, tenant, e)
     throw e
   }
   client.cache.rememberChannel(channel)
   return channel.guild_id ?? null
 }
 
-const owned = async (tenant: Tenant, path: string, guildOf: () => Promise<string | null | undefined>) => {
-  const guild = await guildOf().catch(() => undefined)
+const owned = async (
+  client: DefeatClient,
+  tenant: Tenant,
+  path: string,
+  guildOf: () => Promise<string | null | undefined>,
+) => {
+  const guild = await guildOf().catch((e) => charge(client, tenant, e))
   if (guild === undefined || guild !== tenant.guild) refuse(path, tenant)
 }
 
@@ -106,7 +116,7 @@ const RULES: Rule[] = [
   [
     /^\/invites\/([\w-]+)$/,
     (client, tenant, m) =>
-      owned(tenant, m[0], async () => {
+      owned(client, tenant, m[0], async () => {
         const invite = await asFramework(() => client.rest.request<{ guild?: { id?: string } }>("GET", m[0]))
         return invite.guild?.id ?? undefined
       }),
@@ -114,7 +124,7 @@ const RULES: Rule[] = [
   [
     /^\/webhooks\/(\d+)$/,
     (client, tenant, m) =>
-      owned(tenant, m[0], async () => {
+      owned(client, tenant, m[0], async () => {
         const hook = await asFramework(() => client.rest.request<{ guild_id?: string }>("GET", `/webhooks/${m[1]}`))
         return hook.guild_id ?? undefined
       }),
@@ -164,11 +174,18 @@ export async function checkRequest(
   }
 }
 
-export const checkGateway = (tenant: Tenant, op: number, d: unknown): void => {
-  const data = d as { guild_id?: string | string[] } | undefined
+export const checkGateway = (
+  tenant: Tenant,
+  op: number,
+  d: unknown,
+  guildOf: (channel: string) => string | undefined,
+): void => {
+  const data = d as { guild_id?: string | string[]; channel_id?: string | null } | undefined
   if (op === 4 || op === 8 || op === 37) {
     const guilds = Array.isArray(data?.guild_id) ? data.guild_id : [data?.guild_id]
     for (const g of guilds) if (g !== undefined) checkGuild(tenant, g)
+    if (op === 4 && data?.channel_id && guildOf(data.channel_id) !== tenant.guild)
+      refuse(`Channel ${data.channel_id}`, tenant)
     return
   }
   refuse(`Gateway command ${op}`, tenant)

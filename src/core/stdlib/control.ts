@@ -1,7 +1,7 @@
 import { arg, defineFunction, defineModule, type Lazy, type LazyExpr } from "@/core/define"
 import { type Ctx, type MaybePromise, type Result, repeat, Signal, then } from "@/core/runtime/run"
 import { stringify, type Value } from "@/core/runtime/value"
-import { sized } from "@/core/stdlib/limits"
+import { MAX_STRING, sized } from "@/core/stdlib/limits"
 import { DefeatError } from "@/core/syntax/ast"
 
 const restoring = (body: () => MaybePromise<Result>, restore: () => void): MaybePromise<Result> => {
@@ -34,9 +34,12 @@ const iterate = (
         ctx.scope = outer.child()
         setup(i)
         return then(body(), (r) => {
+          ctx.scope.release()
           ctx.scope = outer
           if (!(r instanceof Signal)) {
             out += stringify(r)
+            if (out.length > MAX_STRING)
+              throw new DefeatError(`Loop output is over the limit of ${MAX_STRING} characters`)
             return true
           }
           if (r.type === "break") return false
@@ -115,6 +118,7 @@ const callLocal = (ctx: Ctx, name: string, values: readonly Value[], strict: boo
   for (const [i, p] of fn.params.entries()) ctx.scope.local(p, values[i] ?? null)
   ctx.depth++
   const restore = () => {
+    ctx.scope.release()
     ctx.scope = outer
     ctx.depth--
   }
@@ -253,6 +257,7 @@ export default defineModule({
         const functions = new Map(ctx.functions)
         ctx.scope = outer.snapshot()
         return restoring(code, () => {
+          ctx.scope.release()
           ctx.scope = outer
           ctx.functions.clear()
           for (const [k, v] of functions) ctx.functions.set(k, v)

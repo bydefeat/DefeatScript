@@ -4,7 +4,15 @@ import type { QuotaKind } from "@/discord/quota"
 import { currentTenant, tenantKey } from "@/discord/sandbox"
 import { schedulesOf } from "@/discord/schedule"
 
-const KINDS = ["requests", "runs", "storeKeys", "storeBytes", "schedules", "invalidRequests"] as const
+const KINDS = [
+  "requests",
+  "gatewayCommands",
+  "runs",
+  "storeKeys",
+  "storeBytes",
+  "schedules",
+  "invalidRequests",
+] as const
 
 export default defineModule({
   name: "quota",

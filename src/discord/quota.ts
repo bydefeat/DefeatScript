@@ -4,6 +4,7 @@ import type { Store } from "@/store"
 
 export interface TenantLimits {
   requests: number
+  gatewayCommands: number
   runs: number
   storeKeys: number
   storeBytes: number
@@ -13,6 +14,7 @@ export interface TenantLimits {
 
 export const defaultTenantLimits: TenantLimits = {
   requests: 300,
+  gatewayCommands: 20,
   runs: 25,
   storeKeys: 10_000,
   storeBytes: 10 * 1024 * 1024,
@@ -20,13 +22,19 @@ export const defaultTenantLimits: TenantLimits = {
   invalidRequests: 1_000,
 }
 
-export type QuotaKind = "requests" | "runs" | "storeKeys" | "storeBytes" | "schedules" | "invalidRequests"
+export type QuotaKind =
+  "requests" | "gatewayCommands" | "runs" | "storeKeys" | "storeBytes" | "schedules" | "invalidRequests"
 
 const INVALID_WINDOW = 10 * 60_000
 
+interface Minute {
+  start: number
+  count: number
+}
+
 interface Usage {
-  minute: number
-  requests: number
+  requests: Minute
+  gatewayCommands: Minute
   runs: number
   invalidStart: number
   invalid: number
@@ -54,7 +62,13 @@ export class Quotas {
       if (this.usage.size >= 10_000)
         for (const [k, v] of this.usage)
           if (v.runs === 0 && !v.lock && v.invalid === 0 && this.usage.delete(k) && this.usage.size < 9_000) break
-      u = { minute: 0, requests: 0, runs: 0, invalidStart: 0, invalid: 0 }
+      u = {
+        requests: { start: 0, count: 0 },
+        gatewayCommands: { start: 0, count: 0 },
+        runs: 0,
+        invalidStart: 0,
+        invalid: 0,
+      }
       this.usage.set(key, u)
     }
     return u
@@ -65,18 +79,34 @@ export class Quotas {
     throw new DefeatError(`${who}'s scripts ${what}: the sandbox quota is reached`)
   }
 
+  private minute(u: Usage, kind: "requests" | "gatewayCommands", now: number): Minute {
+    const m = u[kind]
+    if (now - m.start >= 60_000) {
+      m.start = now
+      m.count = 0
+    }
+    return m
+  }
+
   request(tenant: Tenant): void {
     const u = this.of(tenant)
     const now = Date.now()
-    if (now - u.minute >= 60_000) {
-      u.minute = now
-      u.requests = 0
-    }
-    if (u.requests >= this.limits.requests)
+    const m = this.minute(u, "requests", now)
+    if (m.count >= this.limits.requests)
       this.refuse(tenant, `sent ${this.limits.requests} Discord requests within a minute`)
     if (this.invalidOf(u, now) >= this.limits.invalidRequests)
       this.refuse(tenant, `got ${this.limits.invalidRequests} refused Discord requests within 10 minutes`)
-    u.requests++
+    m.count++
+  }
+
+  gatewayCommand(tenant: Tenant): void {
+    const m = this.minute(this.of(tenant), "gatewayCommands", Date.now())
+    if (m.count >= this.limits.gatewayCommands)
+      this.refuse(
+        tenant,
+        `sent ${this.limits.gatewayCommands} gateway commands (voice, member requests) within a minute`,
+      )
+    m.count++
   }
 
   private invalidOf(u: Usage, now: number): number {
@@ -109,7 +139,8 @@ export class Quotas {
     const u = this.of(tenant)
     switch (kind) {
       case "requests":
-        return Date.now() - u.minute < 60_000 ? u.requests : 0
+      case "gatewayCommands":
+        return Date.now() - u[kind].start < 60_000 ? u[kind].count : 0
       case "runs":
         return u.runs
       case "storeKeys":

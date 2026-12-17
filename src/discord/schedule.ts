@@ -62,6 +62,7 @@ const fire = (client: DefeatClient, id: string, entry: Scheduled) => {
 }
 
 const MAX_CODE = 100_000
+const MAX_NAME = 200
 
 export const schedulesOf = (client: DefeatClient, tenant: string): number => {
   let n = 0
@@ -72,6 +73,9 @@ export const schedulesOf = (client: DefeatClient, tenant: string): number => {
 export const schedule = async (client: DefeatClient, name: string, entry: Scheduled) => {
   const id = own(name)
   if (entry.code.length > MAX_CODE) throw new DefeatError(`$schedule: the code is longer than ${MAX_CODE} characters`)
+  if (name.length > MAX_NAME) throw new DefeatError(`$schedule: the name is longer than ${MAX_NAME} characters`)
+  if (entry.channel !== undefined && !/^\d{1,20}$/.test(entry.channel))
+    throw new DefeatError(`$schedule: "${entry.channel.slice(0, 50)}" is not a channel ID`)
   const tenant = client.options.sandbox ? currentTenant() : undefined
   if (tenant) {
     const limit = client.quotas.limits.schedules

@@ -5,6 +5,7 @@ export {
   type DispatchListener,
   defineExtension,
   type Extension,
+  type VoiceGuard,
 } from "@/discord/client"
 export { loadCommands } from "@/discord/commands/loader"
 export type { Command } from "@/discord/commands/prefix"

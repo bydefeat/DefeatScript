@@ -82,7 +82,9 @@ export class Cache {
 
   get channels(): Map<string, APIChannel & { guild_id?: string }> {
     const tenant = currentTenant()
-    return tenant ? new TenantView(this.raw.channels, tenant, (_, c, t) => c.guild_id === t.guild) : this.raw.channels
+    return tenant
+      ? new TenantView(this.raw.channels, tenant, (id, c, t) => (t.guild ? c.guild_id === t.guild : id === t.dm))
+      : this.raw.channels
   }
 
   readonly users = new Map<string, APIUser>()

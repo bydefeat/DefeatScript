@@ -73,7 +73,8 @@ export default defineModule({
           )
         listeners.set(ws, count + 1)
         ws.addEventListener(listener, async (event) => {
-          const forked = ctx.fork({ scope: scope.frame(), detached: true })
+          const frame = scope.frame()
+          const forked = ctx.fork({ scope: frame, detached: true })
           params(event).forEach((value, i) => {
             const name = names[i]
             if (name) forked.scope.local(name, value)
@@ -81,6 +82,7 @@ export default defineModule({
           await Promise.resolve()
             .then(() => callback(forked))
             .catch((e) => ctx.onError?.(e))
+            .finally(() => frame.release())
         })
       },
     }),

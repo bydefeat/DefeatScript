@@ -229,11 +229,14 @@ export interface RunOptions extends Partial<Limits> {
   onError?: (error: unknown) => void
   net?: Partial<NetPolicy>
   timeout?: number
+  memoryLimit?: number
 }
 
 export function run(program: Program, options: RunOptions = {}): MaybePromise<string | null> {
+  const scope = options.scope ?? new Scope()
+  if (options.memoryLimit !== undefined) scope.memory.limit = options.memoryLimit
   const ctx = new Ctx(
-    options.scope ?? new Scope(),
+    scope,
     {
       maxSteps: options.maxSteps ?? 100_000,
       maxDepth: options.maxDepth ?? 100,

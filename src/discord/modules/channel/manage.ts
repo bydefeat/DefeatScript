@@ -713,6 +713,7 @@ export default [
           ctx.scope = outer.child()
           ctx.scope.set(name, full ? plain(m) : m.id)
           const r = await code()
+          ctx.scope.release()
           if (!(r instanceof Signal)) out.push(r)
           else if (r.type === "return") out.push(r.value)
           else if (r.type === "break") break

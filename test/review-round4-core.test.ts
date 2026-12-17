@@ -49,17 +49,20 @@ describe("round 4 core: text of shared values (1)", () => {
     for (const fn of ["$jsonStringify[x]", "$arrayJoin[x]", "$get[x]"]) {
       expect(() => exec(`$let[x;a]$loop[25;$let[x;$array[$get[x];$get[x]]]]${fn}`)).toThrow("limit")
     }
+    const unbounded = { memoryLimit: Number.POSITIVE_INFINITY }
     const big = "$arrayCreate[a;1000]$arrayFill[a;$repeat[x;9000000]]$arrayPushJSON[a;[1]]"
     for (const fn of ["$arrayJoin[a]", "$get[a]", "$arrayJoin[b]"]) {
-      const [e, took] = timed(() => exec(`${big}$let[b;$array[$get[a];$get[a]]]${fn}`))
+      const [e, took] = timed(() => exec(`${big}$let[b;$array[$get[a];$get[a]]]${fn}`, unbounded))
       expect(String(e)).toContain("over the limit")
       expect(took).toBeLessThan(1500)
     }
-    const [r2, took2] = timed(() => exec(`${big}$arrayIncludes[a;$array[1]] $arrayUnique[a;b]$arrayLength[b]`))
+    const [r2, took2] = timed(() =>
+      exec(`${big}$arrayIncludes[a;$array[1]] $arrayUnique[a;b]$arrayLength[b]`, unbounded),
+    )
     expect(r2).toBe("true 2")
     expect(took2).toBeLessThan(1500)
     const [r3, took3] = timed(() =>
-      exec("$let[s;$repeat[x;9000000]]$arrayCreate[c;100]$arrayMap[c;i;$array[$get[s]];c]$arrayUnique[c;d]"),
+      exec("$let[s;$repeat[x;9000000]]$arrayCreate[c;100]$arrayMap[c;i;$array[$get[s]];c]$arrayUnique[c;d]", unbounded),
     )
     expect(String(r3)).toContain("Comparing array items as text over the limit")
     expect(took3).toBeLessThan(1500)

@@ -88,16 +88,16 @@ export class VoiceConnection {
   join(channel: string, selfMute: boolean, selfDeaf: boolean, timeout = 15_000): Promise<void> {
     this.reject(new DefeatError("voice join superseded by another join"))
     return new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (this.pending?.timer === timer) this.destroy(new DefeatError("timed out connecting to voice"))
-      }, timeout)
-      this.pending = { channel, resolve, reject, timer }
       this.client.gatewaySend(4, {
         guild_id: this.guild,
         channel_id: channel,
         self_mute: selfMute,
         self_deaf: selfDeaf,
       })
+      const timer = setTimeout(() => {
+        if (this.pending?.timer === timer) this.destroy(new DefeatError("timed out connecting to voice"))
+      }, timeout)
+      this.pending = { channel, resolve, reject, timer }
       this.settle()
     })
   }
@@ -129,7 +129,11 @@ export class VoiceConnection {
     clearTimeout(this.lost)
     this.closeSocket()
     this.udp?.close()
-    this.client.gatewaySend(4, { guild_id: this.guild, channel_id: null, self_mute: false, self_deaf: false })
+    try {
+      this.client.gatewaySend(4, { guild_id: this.guild, channel_id: null, self_mute: false, self_deaf: false })
+    } catch (e) {
+      this.client.report(e)
+    }
     this.reject(error)
     this.onDestroy?.()
   }
