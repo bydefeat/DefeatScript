@@ -33,6 +33,14 @@ export {
   then,
 } from "@/core/runtime/run"
 export { Scope } from "@/core/runtime/scope"
+export {
+  formatTrace,
+  type TraceEvent,
+  type TraceOptions,
+  type TraceRun,
+  type TraceTreeOptions,
+  traceLimits,
+} from "@/core/runtime/trace"
 export { type JSONOptions, looseEquals, stringify, toJSON, truthy, type Value } from "@/core/runtime/value"
 export { stdlib } from "@/core/stdlib"
 export { regexLimits } from "@/core/stdlib/regex"

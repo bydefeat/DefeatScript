@@ -13,5 +13,5 @@
     "types": ["bun"],
     "paths": { "@/test/*": ["./test/*"], "@/*": ["./src/*"], "#sqlite": ["./src/store/sqlite.bun.ts"] }
   },
-  "include": ["src", "test", "scripts"]
+  "include": ["src", "test", "scripts", "bench"]
 }

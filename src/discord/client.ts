@@ -13,6 +13,7 @@ import {
   DefeatError,
   defaultNet,
   type FunctionDef,
+  formatTrace,
   type MaybePromise,
   type Module,
   type NetPolicy,
@@ -22,6 +23,7 @@ import {
   type RunOptions,
   run,
   stdlib,
+  type TraceEvent,
   then,
 } from "@/core"
 import { Cache } from "@/discord/cache"
@@ -48,6 +50,7 @@ import {
 } from "@/discord/sandbox"
 import { startSchedules, stopSchedules } from "@/discord/schedule"
 import { trackInvites } from "@/discord/shared/invite"
+import { createTracer, type Tracer, type TraceSettings } from "@/discord/trace"
 import { snowflakeTime } from "@/discord/views"
 import { destroyVoice } from "@/discord/voice"
 import { memoryStore, type Store } from "@/store"
@@ -117,6 +120,7 @@ export interface ClientOptions {
   tenantLimits?: Partial<TenantLimits>
   onRateLimit?: (info: RateLimitInfo) => void
   loginTimeout?: number
+  trace?: boolean | TraceSettings
 }
 
 export class DefeatClient {
@@ -142,9 +146,11 @@ export class DefeatClient {
   private readonly started: Extension[] = []
   readonly options: ClientOptions
   readonly gateways: Gateway[] = []
+  private readonly tracer?: Tracer
 
   constructor(options: ClientOptions) {
     this.options = options
+    this.tracer = createTracer(options.trace)
     const extensions = options.extensions ?? []
     const registry = new Registry(...stdlib, ...builtinModules)
     for (const e of extensions) {
@@ -328,6 +334,50 @@ export class DefeatClient {
 
   runScript(program: Program, data: Record<string, unknown>): MaybePromise<string | null> {
     const options = this.runOptions(data)
+    const printed = this.traceRun(program, data, options)
+    if (!printed) return this.runPlain(program, data, options)
+    let result: MaybePromise<string | null>
+    try {
+      result = this.runPlain(program, data, options)
+    } catch (e) {
+      printed()
+      throw e
+    }
+    if (result instanceof Promise) result.then(printed, printed)
+    else printed()
+    return result
+  }
+
+  private traceRun(program: Program, data: Record<string, unknown>, options: RunOptions): (() => void) | undefined {
+    const tracer = this.tracer
+    if (!tracer) return undefined
+    const command = data.command as Command | undefined
+    const slash = (data.interaction as { data?: { name?: unknown } } | undefined)?.data?.name
+    const type = command ? (command.type ?? "messageCreate") : typeof slash === "string" ? "slash" : "prefix"
+    const name = command?.name ?? (typeof slash === "string" ? slash : type)
+    if (!tracer.wants(name, type)) return undefined
+    const events: TraceEvent[] | undefined = tracer.console ? [] : undefined
+    let done = false
+    const print = (list: TraceEvent[]) => console.log(formatTrace(list, { source: () => program.source }))
+    options.trace = {
+      command: name,
+      file: command?.path,
+      secrets: [this.options.token],
+      emit: (event) => {
+        tracer.emit(event)
+        if (!events) return
+        if (done) print([event])
+        else events.push(event)
+      },
+    }
+    if (!events) return undefined
+    return () => {
+      done = true
+      if (events.length) print(events.splice(0))
+    }
+  }
+
+  private runPlain(program: Program, data: Record<string, unknown>, options: RunOptions): MaybePromise<string | null> {
     if (!this.options.sandbox) return withRun(() => run(program, options))
     const tenant = this.tenantOf(data)
     options.enter = () => {
@@ -391,6 +441,7 @@ export class DefeatClient {
     this.tenantResources.clear()
     destroyVoice(this)
     stopWaiting(this)
+    this.tracer?.flush()
     this.lifetime.abort()
     this.lifetime = new AbortController()
     this.readyAt = undefined

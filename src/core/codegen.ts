@@ -10,6 +10,7 @@ import {
   Signal,
   then,
 } from "@/core/runtime/run"
+import { type TraceEvent, type TraceRun, traceLimits, traceRedacts, traceText } from "@/core/runtime/trace"
 import { looseEquals, numeric, stringify, truthy, type Value } from "@/core/runtime/value"
 import { MAX_ARRAY, MAX_STRING } from "@/core/stdlib/limits"
 import { type Call, DefeatError, type Expr, type Part, type Span } from "@/core/syntax/ast"
@@ -106,6 +107,91 @@ class Codegen {
       return negated ? "" : v
     }
 
+    const written = (i: number) => {
+      const parts = given[i]
+      const first = parts?.[0]
+      const last = parts?.at(-1)
+      return first && last ? source.slice(first.span.start, last.span.end) : ""
+    }
+    const shown = (args: unknown[], secrets: string[]): string[] => {
+      const out = args.flatMap((v, i) => (specs[i]?.isRest && Array.isArray(v) ? v : [v]))
+      while (out.length && out.at(-1) === undefined) out.pop()
+      return out.map((v, i) => (typeof v === "function" ? written(i) : traceText(v, secrets)))
+    }
+
+    const traced = (ctx: Ctx, emit: (event: TraceEvent) => void, run: TraceRun): MaybePromise<Result> => {
+      const parent = ctx.traceParent
+      const depth = ctx.traceDepth
+      if (run.calls >= traceLimits.events) {
+        if (!run.truncated) {
+          run.truncated = true
+          const id = ++run.calls
+          const { run: runId, command, file } = run
+          emit({ run: runId, command, file, id, parent, fn: "truncated", span, depth, args: [], ms: 0 })
+        }
+        return then(
+          then(evalAll(argFns, ctx, 0, new Array(argFns.length)), (args) => invoke(ctx, args)),
+          finish,
+        )
+      }
+      const id = ++run.calls
+      ctx.traceParent = id
+      ctx.traceDepth = depth + 1
+      const started = performance.now()
+      let values: unknown[] | undefined
+      const done = (r: Result | undefined, failed: boolean, error?: unknown) => {
+        ctx.traceParent = parent
+        ctx.traceDepth = depth
+        const args = values ? shown(values, run.secrets) : given.map((_, i) => traceText(written(i), run.secrets))
+        const hidden = traceRedacts(name, values ?? args)
+        if (hidden && name !== "$env") args.fill("***", 1)
+        const event: TraceEvent = {
+          run: run.run,
+          command: run.command,
+          file: run.file,
+          id,
+          parent,
+          fn: name,
+          span,
+          depth,
+          args,
+          ms: performance.now() - started,
+        }
+        if (failed) event.error = traceText(error instanceof Error ? error.message : String(error), run.secrets)
+        else if (r instanceof Signal) event.signal = r.type
+        else event.result = hidden ? "***" : traceText(r, run.secrets)
+        try {
+          emit(event)
+        } catch {}
+      }
+      try {
+        const r = then(
+          then(evalAll(argFns, ctx, 0, new Array(argFns.length)), (args) => {
+            if (!(args instanceof Signal)) values = args
+            return invoke(ctx, args)
+          }),
+          finish,
+        )
+        if (!(r instanceof Promise)) {
+          done(r, false)
+          return r
+        }
+        return r.then(
+          (v) => {
+            done(v, false)
+            return v
+          },
+          (e) => {
+            done(undefined, true, e)
+            throw e
+          },
+        )
+      } catch (e) {
+        done(undefined, true, e)
+        throw e
+      }
+    }
+
     const body: Compiled = (ctx) => {
       ctx.step(span)
       if (ctx.frames >= callLimits.frames)
@@ -116,6 +202,8 @@ class Codegen {
         )
       ctx.frames++
       try {
+        const trace = ctx.env.trace
+        if (trace) return traced(ctx, trace, ctx.env.traceRun as TraceRun)
         return then(
           then(evalAll(argFns, ctx, 0, new Array(argFns.length)), (args) => invoke(ctx, args)),
           finish,

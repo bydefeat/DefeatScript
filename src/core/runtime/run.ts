@@ -1,5 +1,6 @@
 import { defaultNet, type NetPolicy } from "@/core/net"
 import { Scope } from "@/core/runtime/scope"
+import { type TraceEvent, type TraceOptions, type TraceRun, traceRun } from "@/core/runtime/trace"
 import { stringify, type Value } from "@/core/runtime/value"
 import { DefeatError, type Span } from "@/core/syntax/ast"
 
@@ -36,6 +37,8 @@ export interface CtxEnv {
   cancel?: AbortSignal
   timeout?: number
   enter?: () => () => void
+  trace?: (event: TraceEvent) => void
+  traceRun?: TraceRun
 }
 
 const deadline = (cancel?: AbortSignal, timeout?: number): AbortSignal | undefined => {
@@ -65,6 +68,8 @@ export class Ctx {
   private budget: Budget = { steps: 0, bytes: 0, blocked: 0 }
   depth = 0
   frames = 0
+  traceParent = 0
+  traceDepth = 0
   readonly started = performance.now()
   deadlineAt = Number.POSITIVE_INFINITY
   readonly functions = new Map<string, LocalFunction>()
@@ -78,6 +83,7 @@ export class Ctx {
     this.limits = limits
     this.data = data
     this.env = { ...env, resources: env.resources ?? globalResources, net: env.net ?? defaultNet }
+    if (this.env.trace) this.env.traceRun ??= traceRun()
     if (this.env.timeout) this.deadlineAt = this.started + this.env.timeout
   }
 
@@ -125,6 +131,8 @@ export class Ctx {
       c.depth = this.depth
       c.frames = this.frames
     }
+    c.traceParent = this.traceParent
+    c.traceDepth = this.traceDepth
     for (const [k, v] of this.functions) c.functions.set(k, v)
     if (options.shareSteps) c.budget = this.budget
     for (const hook of forkHooks) hook(this, c)
@@ -232,6 +240,7 @@ export interface RunOptions extends Partial<Limits> {
   timeout?: number
   memoryLimit?: number
   enter?: () => () => void
+  trace?: TraceOptions
 }
 
 export function run(program: Program, options: RunOptions = {}): MaybePromise<string | null> {
@@ -252,6 +261,8 @@ export function run(program: Program, options: RunOptions = {}): MaybePromise<st
       cancel: options.signal,
       timeout: options.timeout,
       enter: options.enter,
+      trace: options.trace?.emit,
+      traceRun: options.trace && traceRun(options.trace),
     },
   )
   return then(program.code(ctx), (r) => {

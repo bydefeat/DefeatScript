@@ -5,24 +5,31 @@ import process from "node:process"
 import { checkFiles } from "@/cli/check"
 import { docs } from "@/cli/docs"
 import { migrateFiles } from "@/cli/migrate"
+import { traceReport } from "@/cli/trace"
 import { VERSION } from "@/core/version"
+import { traceFiles } from "@/discord/trace"
 
 const USAGE = `Usage:
   defeat check [dir|files...] [--unsafe] [--json] [--extension <package>...]
     (imports and so runs .js and .ts command files to read their commands)
   defeat migrate <dir|files...> [--write]
   defeat docs [--out file]
-  defeat --version`
+  defeat trace [file] [--last] [--command <name>]
+    (prints traced runs as trees, file defaults to ${traceFiles.path})
+  defeat --version
+  defeat --help`
 
 const [command, ...argv] = process.argv.slice(2)
 const flags = new Set<string>()
 const positional: string[] = []
 let out: string | undefined
+let only: string | undefined
 const extensions: string[] = []
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i] as string
   if (a === "--out") out = argv[++i]
   else if (a === "--extension") extensions.push(argv[++i] ?? "")
+  else if (a === "--command") only = argv[++i]
   else if (a.startsWith("--")) flags.add(a)
   else positional.push(a)
 }
@@ -72,9 +79,16 @@ const main = async () => {
     const json = JSON.stringify(docs(), null, 2)
     if (out) await writeFile(out, `${json}\n`)
     else console.log(json)
+  } else if (command === "trace") {
+    const file = positional[0] ?? traceFiles.path
+    const report = await traceReport(file, { last: flags.has("--last"), command: only })
+    if (report === undefined) {
+      console.error(`defeat: no trace file at ${file}; turn tracing on with DEFEAT_TRACE=* or the trace client option`)
+      process.exitCode = 1
+    } else console.log(report || `No traced runs${only ? ` of ${only}` : ""} in ${file}`)
   } else {
     console.log(USAGE)
-    if (command !== "help" && command !== "--help") process.exitCode = 1
+    if (command !== undefined && command !== "help" && command !== "--help" && command !== "-h") process.exitCode = 1
   }
 }
 
