@@ -7,7 +7,7 @@ const versions = new Map<string, string>()
 export async function importFresh<T>(path: string): Promise<T> {
   const info = await stat(path)
   const version = `${Math.trunc(info.mtimeMs)}-${info.size}`
-  if (!process.versions.bun) return (await import(`${pathToFileURL(path).href}?v=${version}`)) as T
+  if (!("Bun" in globalThis)) return (await import(`${pathToFileURL(path).href}?v=${version}`)) as T
   if (versions.get(path) !== version) {
     delete createRequire(import.meta.url).cache[path]
     versions.set(path, version)

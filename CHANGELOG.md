@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.2
+
+- Fixed: command files (`.js`, `.ts`) failed to load on Windows under Node when something had set `process.versions.bun`, as test tools and simulators do. Bun is now detected from `globalThis.Bun`.
+
 ## 1.5.1
 
 - Fixed: sending files failed on Node. The request timeout grows with the file size and could be a fraction of a millisecond, which Node's `AbortSignal.timeout` refuses. Every timeout passed to it is now rounded up to a whole number.
