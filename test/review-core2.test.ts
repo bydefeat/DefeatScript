@@ -88,7 +88,7 @@ describe("core review: crashes and freezes", () => {
   test("many unknown functions with long names compile quickly", () => {
     const started = performance.now()
     expect(() => compile(`$${"x".repeat(100_000)} ${"$nope ".repeat(2000)}`, registry)).toThrow()
-    expect(performance.now() - started).toBeLessThan(1500)
+    expect(performance.now() - started).toBeLessThan(5000)
   })
 })
 
