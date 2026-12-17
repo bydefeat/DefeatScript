@@ -286,6 +286,55 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 | `onError` | log | Receives errors of commands, events and detached code. |
 | `onRateLimit` | none | Told of every rate limit Discord answers with (429): route, bucket, wait, scope. |
 | `loginTimeout` | `120000` | Milliseconds `login()` waits for every shard's READY (plus 5 s per extra start wave) before it gives up and disconnects. |
+| `trace` | off | `true` or `{ commands?, file?, console?, sink? }`: record every function call of the chosen commands, see [Tracing](#tracing). |
+
+## Tracing
+
+Tracing records every function call a command makes: its arguments, what it returned or threw, and how long it took.
+
+```ts
+new DefeatClient({ token, commands: "./commands", trace: { commands: ["rank", "shop"] } })
+```
+
+- `trace: true` traces every command into `.defeat/trace.jsonl` (relative to the working directory).
+- `commands` keeps only the listed command names or event types (`messageCreate`, `clientReady`, ...).
+- `file` writes JSON Lines to that path. The file moves to `<file>.1` when it passes 10 MB, so at most one old file is kept.
+- `console: true` prints each run as an indented tree when it ends; `sink: (event) => {}` gets every event. With only `console` or `sink`, no file is written unless `file` is set too.
+- Without the option, the environment can turn it on: `DEFEAT_TRACE=rank,shop` (or `*` for everything) writes `.defeat/trace.jsonl`, `DEFEAT_TRACE_FILE` picks another path. An explicit `trace` option, `false` included, wins over both.
+
+Each line of the file is one `TraceEvent`:
+
+```ts
+interface TraceEvent {
+  run: string // one id per command run; $async code and timers it starts keep it
+  command: string
+  file?: string // the command file, absolute
+  id: number // 1, 2, 3... in the order calls started
+  parent: number // id of the calling function, 0 at the top
+  fn: string // "$sum", or "truncated" once a run passes 5000 calls
+  span: { start: number; end: number } // offsets in the command's code
+  depth: number
+  args: string[]
+  result?: string
+  error?: string
+  signal?: "break" | "continue" | "return" | "stop"
+  ms: number
+}
+```
+
+Values are cut to 200 characters. The bot token, the values of `$env` and `Authorization` headers given to the `$http...` functions appear as `***`. A run stops recording after 5000 calls with one `truncated` event and carries on. Traces hold what users sent the bot, so keep them off when not debugging and add `.defeat/` to `.gitignore`. Only the bot's owner turns tracing on, through the option or the environment; scripts cannot, under `sandbox` too.
+
+`defeat trace` prints a recorded file as trees:
+
+```text
+run 3aa0aab3 · rank · commands/rank.ds · 2.48 ms
+  $let[n;5] → "" (1.29 ms)
+    $sum[2;3] → "5" (0.79 ms)
+  $if[$get[n] > 4;$toUpperCase[big]] → "BIG" (0.66 ms)
+    $get[n] → "5" (0.08 ms)
+    $toUpperCase[big] → "BIG" (0.05 ms)
+  $jsonParse[{bad] ✗ $jsonParse: Invalid JSON (at 3:1) at commands/rank.ds 3:1 (0.52 ms)
+```
 
 ## Security
 
@@ -344,8 +393,13 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 defeat check [dir|files...] [--unsafe] [--json]   # compile every command and report errors with line:column
 defeat migrate <dir|files...> [--write]           # fix function name case and old condition syntax, preview without --write
 defeat docs [--out file]                          # every function, event and enum as JSON
+defeat trace [file] [--last] [--command <name>]   # print traced runs as trees (file: .defeat/trace.jsonl)
+defeat studio [--port <n>] [--no-open]            # open DefeatStudio for this project (port 4747)
 defeat --version                                  # the installed version
+defeat --help                                     # this list
 ```
+
+`defeat studio` starts [DefeatStudio](https://www.npmjs.com/package/@bydefeat/defeat.studio) from the project that uses DefeatScript (the nearest `package.json` listing `@bydefeat/defeatscript` above the working directory). Install it first with `npm i -D @bydefeat/defeat.studio`.
 
 `defeat check` imports `.js` and `.ts` command files to read their commands, so it runs their top-level code: only check files you trust. Add `--extension <package>` (once per extension, for example `--extension @bydefeat/defeat.db`) so the functions of DefeatDB, DefeatCanvas, DefeatMusic or your own extension are known; it calls the package's `definitions()` export, as the language server does.
 
@@ -366,6 +420,7 @@ await run(compile("Hello $toUpperCase[world]!", registry)) // "Hello WORLD!"
 - `maxSteps` and `maxDepth`.
 - `timeout`, or a `signal` to cancel the run.
 - `net`, the network policy.
+- `trace: { emit, command?, file?, secrets? }`, to receive a `TraceEvent` for every call; `secrets` are shown as `***`. `formatTrace(events)` prints them as a tree.
 
 ## Upgrading
 

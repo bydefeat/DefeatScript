@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0
+
+- Tracing: the new `trace` client option records every function call of a run with its arguments, result or error, signal and time, as `TraceEvent`s (exported from `@bydefeat/defeatscript` and `/core`). `trace: true` writes every command to `.defeat/trace.jsonl` as JSON Lines, rotated at 10 MB with one old file kept; `{ commands, file, console, sink }` picks commands or event types, the file, a printed tree per run, or a function of your own. `DEFEAT_TRACE=rank,shop` (or `*`) and `DEFEAT_TRACE_FILE` turn it on without changing code when the option is not given. `$async` code and timers stay in the run that started them. Values are cut to 200 characters, the bot token, `$env` values and `Authorization` headers show as `***`, and a run stops recording after 5000 calls with one `truncated` event. With tracing off a call costs one property check more.
+- `run()` takes `trace: { emit, command?, file?, secrets? }`; `formatTrace(events)` prints events as an indented tree.
+- `defeat trace [file] [--last] [--command <name>]` prints a trace file as trees, with times and where each error happened.
+- `defeat studio [--port <n>] [--no-open]` starts DefeatStudio (`@bydefeat/defeat.studio`, installed separately) for the project in the working directory.
+- `defeat`, `defeat -h` and `defeat --help` print the usage and exit with 0.
+
 ## 1.4.0
 
 - Sandbox: each guild runs at most 120 `$setTimeout` and `$setInterval` ticks a minute (`tenantLimits.timerTicks`, also in `$sandboxUsage`/`$sandboxLimit`), and each tick counts against `runs` while it runs. Before, ticks were not counted at all: each got a fresh 100 000-step budget, so a guild's 1 000 timers could keep the CPU busy without end and hold 1 000 runs at once while its commands were held to 25. A tick past either quota is skipped and reported to `onError` once until one of its ticks runs again; the interval stays set and carries on when the quota frees. A refused `$setTimeout` does not run.
