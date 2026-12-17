@@ -5,6 +5,7 @@ import process from "node:process"
 import { checkFiles } from "@/cli/check"
 import { docs } from "@/cli/docs"
 import { migrateFiles } from "@/cli/migrate"
+import { studio } from "@/cli/studio"
 import { traceReport } from "@/cli/trace"
 import { VERSION } from "@/core/version"
 import { traceFiles } from "@/discord/trace"
@@ -16,6 +17,7 @@ const USAGE = `Usage:
   defeat docs [--out file]
   defeat trace [file] [--last] [--command <name>]
     (prints traced runs as trees, file defaults to ${traceFiles.path})
+  defeat studio [--port <n>] [--no-open]
   defeat --version
   defeat --help`
 
@@ -24,12 +26,14 @@ const flags = new Set<string>()
 const positional: string[] = []
 let out: string | undefined
 let only: string | undefined
+let port: number | undefined
 const extensions: string[] = []
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i] as string
   if (a === "--out") out = argv[++i]
   else if (a === "--extension") extensions.push(argv[++i] ?? "")
   else if (a === "--command") only = argv[++i]
+  else if (a === "--port") port = Number(argv[++i])
   else if (a.startsWith("--")) flags.add(a)
   else positional.push(a)
 }
@@ -86,6 +90,10 @@ const main = async () => {
       console.error(`defeat: no trace file at ${file}; turn tracing on with DEFEAT_TRACE=* or the trace client option`)
       process.exitCode = 1
     } else console.log(report || `No traced runs${only ? ` of ${only}` : ""} in ${file}`)
+  } else if (command === "studio") {
+    if (port !== undefined && !(Number.isInteger(port) && port >= 0 && port < 65536))
+      throw new Error("--port needs a port number")
+    if (!(await studio({ cwd: process.cwd(), port, open: !flags.has("--no-open") }))) process.exitCode = 1
   } else {
     console.log(USAGE)
     if (command !== undefined && command !== "help" && command !== "--help" && command !== "-h") process.exitCode = 1
