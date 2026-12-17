@@ -43,7 +43,7 @@ export interface CtxEnv {
 
 const deadline = (cancel?: AbortSignal, timeout?: number): AbortSignal | undefined => {
   if (!timeout) return cancel
-  const t = AbortSignal.timeout(timeout)
+  const t = AbortSignal.timeout(Math.ceil(timeout))
   return cancel ? AbortSignal.any([cancel, t]) : t
 }
 

@@ -228,7 +228,7 @@ export class Rest {
           ...headers,
         },
         body: payload,
-        signal: AbortSignal.timeout(timeout),
+        signal: AbortSignal.timeout(Math.ceil(timeout)),
       })
     } catch (e) {
       return retry(failure(e, timeout))

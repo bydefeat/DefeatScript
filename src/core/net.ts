@@ -234,7 +234,7 @@ export async function guardedFetch(
   policy: NetPolicy,
   signal?: AbortSignal,
 ): Promise<Response> {
-  const timeout = AbortSignal.timeout(policy.timeout)
+  const timeout = AbortSignal.timeout(Math.ceil(policy.timeout))
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
   let target = await check(text, policy, ["http:", "https:"], combined)
   let options: RequestInit = { ...init, signal: combined, redirect: "manual" }

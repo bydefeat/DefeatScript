@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+- Fixed: sending files failed on Node. The request timeout grows with the file size and could be a fraction of a millisecond, which Node's `AbortSignal.timeout` refuses. Every timeout passed to it is now rounded up to a whole number.
+
 ## 1.5.0
 
 - Tracing: the new `trace` client option records every function call of a run with its arguments, result or error, signal and time, as `TraceEvent`s (exported from `@bydefeat/defeatscript` and `/core`). `trace: true` writes every command to `.defeat/trace.jsonl` as JSON Lines, rotated at 10 MB with one old file kept; `{ commands, file, console, sink }` picks commands or event types, the file, a printed tree per run, or a function of your own. `DEFEAT_TRACE=rank,shop` (or `*`) and `DEFEAT_TRACE_FILE` turn it on without changing code when the option is not given. `$async` code and timers stay in the run that started them. Values are cut to 200 characters, the bot token, `$env` values and `Authorization` headers show as `***`, and a run stops recording after 5000 calls with one `truncated` event. With tracing off a call costs one property check more.
