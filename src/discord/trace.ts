@@ -62,16 +62,24 @@ export interface Tracer {
 
 const ALL = new Set(["*", "1", "true"])
 
+const readEnv = (name: string): string | undefined => {
+  try {
+    return process.env[name]?.trim()
+  } catch {
+    return undefined
+  }
+}
+
 const settingsFrom = (option: boolean | TraceSettings | undefined): TraceSettings | undefined => {
   if (option === true) return {}
   if (option === false) return undefined
   if (option) return option
-  const env = process.env.DEFEAT_TRACE?.trim()
+  const env = readEnv("DEFEAT_TRACE")
   if (!env || env === "0" || env.toLowerCase() === "false") return undefined
   const commands = env.split(",").map((s) => s.trim())
   return {
     commands: commands.some((c) => ALL.has(c.toLowerCase())) ? undefined : commands.filter(Boolean),
-    file: process.env.DEFEAT_TRACE_FILE?.trim() || traceFiles.path,
+    file: readEnv("DEFEAT_TRACE_FILE") || traceFiles.path,
   }
 }
 
