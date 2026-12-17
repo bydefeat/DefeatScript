@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Voice (DAVE): a member joining or leaving during an epoch transition no longer leaves the bot's audio undecryptable until the next transition.
+
 ## 1.2.0
 
 - `$else` and `$elseIf` outside `$ifx` are a compile error. Before, `$if[true;a]$else[b]` gave `ab`: outside `$ifx` there is no chain, so `$else` always ran.

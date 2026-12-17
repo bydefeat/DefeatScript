@@ -45,7 +45,8 @@ export class DaveSession {
   private externalSender?: Uint8Array
   private member?: Member
   private recognized = new Set<string>()
-  private transitions = new Map<number, number>()
+  private transitions = new Map<number, { version: number; base?: Uint8Array }>()
+  private recovering = false
   private ratchet?: Ratchet
   private frames = 0
 
@@ -98,6 +99,7 @@ export class DaveSession {
     this.group = undefined
     this.pending = undefined
     this.member = undefined
+    this.recovering = false
     if (version > 0) {
       this.member = createMember(this.userId)
       this.sendBinary(26, this.member.keyPackage)
@@ -119,17 +121,18 @@ export class DaveSession {
   }
 
   private prepare(id: number, version: number) {
-    if (id === 0) return this.execute(id, version)
-    this.transitions.set(id, version)
+    const transition = { version, base: version && this.group ? senderBaseSecret(this.group, this.userId) : undefined }
+    if (id === 0) return this.execute(id, transition)
+    this.transitions.set(id, transition)
     this.send(23, { transition_id: id })
   }
 
-  private execute(id: number, version = this.transitions.get(id)) {
-    if (version === undefined) return
+  private execute(id: number, transition = this.transitions.get(id)) {
+    if (!transition) return
     this.transitions.delete(id)
-    this.version = version
-    if (version === 0) this.group = this.pending = undefined
-    const base = this.group && senderBaseSecret(this.group, this.userId)
+    this.version = transition.version
+    if (transition.version === 0) this.group = this.pending = undefined
+    const base = transition.base
     if (base && this.ratchet && equal(base, this.ratchet.base)) return
     this.ratchet = base && { base, secret: base, generation: 0, key: deriveTreeSecret(base, "key", 0, 16) }
     this.frames = 0
@@ -164,7 +167,7 @@ export class DaveSession {
 
   private commit(id: number, data: Uint8Array) {
     const group = this.pending ?? this.group
-    if (!group || (!this.group && !group.proposals.size)) return
+    if (!group || (!this.group && !group.outbound.some((o) => equal(o.commit, data)))) return
     try {
       const refs = (parseMessage(new Reader(data)).commit?.proposals ?? []).map((p) =>
         p.ref ? hex(p.ref) : fail("DAVE commits must reference proposals"),
@@ -177,9 +180,7 @@ export class DaveSession {
         throw new Error("DAVE commit does not cover the queued proposals")
       for (const p of group.proposals.values()) this.check(p)
       if (!group.commit(data)) return this.init(this.version)
-      this.group = group
-      this.pending = this.member = undefined
-      this.prepare(id, this.version)
+      this.join(id, group)
     } catch (e) {
       this.invalid(id, e)
     }
@@ -195,17 +196,24 @@ export class DaveSession {
         throw new Error("welcome has an unexpected external sender")
       for (const user of group.identities)
         if (user !== this.userId && !this.recognized.has(user)) throw new Error(`unexpected user ${user} in welcome`)
-      this.group = group
-      this.pending = this.member = undefined
-      this.prepare(id, this.version)
+      this.join(id, group)
     } catch (e) {
       this.invalid(id, e)
     }
   }
 
+  private join(id: number, group: Group) {
+    this.group = group
+    this.pending = this.member = undefined
+    this.recovering = false
+    this.prepare(id, this.version)
+  }
+
   private invalid(id: number, error: unknown) {
+    if (this.recovering) return
     this.onError(error)
     this.send(31, { transition_id: id })
     this.init(this.version)
+    this.recovering = true
   }
 }

@@ -4,7 +4,7 @@ import { createSocket } from "node:dgram"
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { encryptFrame, senderBaseSecret, uleb128 } from "@/discord/voice/dave"
+import { DaveSession, encryptFrame, senderBaseSecret, uleb128 } from "@/discord/voice/dave"
 import {
   decryptWithLabel,
   deriveKeyPair,
@@ -746,5 +746,79 @@ describe("dave commits", () => {
     } finally {
       voice.stop()
     }
+  })
+})
+
+describe("dave transitions", () => {
+  const session = () => {
+    const external = generateKeyPair()
+    const alice = peer("2", external)
+    const sent: { op: number; d: Record<string, number> }[] = []
+    const binary: { op: number; data: Uint8Array }[] = []
+    const errors: unknown[] = []
+    const dave = new DaveSession(
+      "1",
+      "500",
+      (op, d) => sent.push({ op, d: d as Record<string, number> }),
+      (op, data) => binary.push({ op, data }),
+      (e) => errors.push(e),
+    )
+    dave.onJson(4, { dave_protocol_version: 1 })
+    dave.onJson(11, { user_ids: ["2", "3"] })
+    dave.onBinary(25, alice.externalSender)
+    const keyPackages = () => binary.filter((m) => m.op === 26).map((m) => m.data)
+    return { external, alice, sent, binary, errors, dave, keyPackages }
+  }
+  const frame = Buffer.from([0xf8, 1, 2])
+  const opens = (dave: DaveSession, base: Uint8Array) =>
+    daveOpen(deriveTreeSecret(base, "key", 0, 16), dave.encrypt(frame)).data
+
+  test("overlapping transitions each execute with the keys of their own epoch", () => {
+    const { alice, sent, dave, errors, keyPackages } = session()
+    dave.onBinary(30, cat(u16(5), alice.welcome(keyPackages()[0] as Uint8Array)))
+    const epoch1 = alice.sender("1")
+    const carol = createMember("3")
+    const add = alice.propose(cat(u16(1), carol.keyPackage))
+    dave.onBinary(27, cat(u8(0), vec(add.message)))
+    dave.onBinary(29, cat(u16(6), alice.commitAdd(add.ref, carol.keyPackage)))
+    const epoch2 = alice.sender("1")
+    expect(sent.map((p) => p.d.transition_id)).toEqual([5, 6])
+    dave.onJson(22, { transition_id: 5 })
+    expect(opens(dave, epoch1)).toEqual(frame)
+    dave.onJson(22, { transition_id: 6 })
+    expect(opens(dave, epoch2)).toEqual(frame)
+    expect(errors).toEqual([])
+  })
+
+  test("a pending member ignores another member's commit and joins by the welcome that follows", () => {
+    const { external, alice, sent, binary, dave, errors, keyPackages } = session()
+    const add = externalProposal(external, 0n, cat(u16(1), createMember("3").keyPackage))
+    dave.onBinary(27, cat(u8(0), vec(add.message)))
+    expect(binary.at(-1)?.op).toBe(28)
+    const other = new Group(createMember("2"), { groupId: u64(500n), externalSender: alice.externalSender })
+    const p = other.proposal(new Reader(add.message))
+    other.proposals.set(hex(p.ref), p.proposal)
+    dave.onBinary(29, cat(u16(7), other.prepareCommit().commit))
+    dave.onBinary(30, cat(u16(7), alice.welcome(keyPackages()[0] as Uint8Array)))
+    expect(sent).toEqual([{ op: 23, d: { transition_id: 7 } }])
+    expect(keyPackages().length).toBe(1)
+    expect(errors).toEqual([])
+  })
+
+  test("after op 31, stale welcomes do not send op 31 again or replace the new key package", () => {
+    const { alice, sent, dave, errors, keyPackages } = session()
+    const stale = alice.welcome(keyPackages()[0] as Uint8Array)
+    dave.onBinary(30, cat(u16(5), alice.welcome(keyPackages()[0] as Uint8Array)))
+    dave.onBinary(29, cat(u16(9), Buffer.from("garbage")))
+    dave.onBinary(30, cat(u16(9), stale))
+    dave.onBinary(30, cat(u16(9), stale))
+    expect(sent).toEqual([
+      { op: 23, d: { transition_id: 5 } },
+      { op: 31, d: { transition_id: 9 } },
+    ])
+    expect(keyPackages().length).toBe(2)
+    expect(errors.length).toBe(1)
+    dave.onBinary(30, cat(u16(10), alice.welcome(keyPackages()[1] as Uint8Array)))
+    expect(sent.at(-1)).toEqual({ op: 23, d: { transition_id: 10 } })
   })
 })
