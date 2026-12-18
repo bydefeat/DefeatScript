@@ -20,7 +20,7 @@ afterEach(() => {
 
 const cli = join(import.meta.dir, "..", "src", "cli.ts")
 const defeat = (cwd: string, ...args: string[]) => {
-  const r = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" })
+  const r = spawnSync(process.execPath, ["--no-install", cli, ...args], { cwd, encoding: "utf8" })
   return { code: r.status, out: r.stdout, err: r.stderr }
 }
 
