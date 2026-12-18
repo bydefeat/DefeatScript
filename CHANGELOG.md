@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
 
 - `$bulkBan[guildID;deleteSeconds?;reason?;userID;...]` bans many users at once through Discord's bulk ban, 200 per request, and returns how many were banned.
 - `$sendSoundboardSound[channelID;soundID;sourceGuildID?]` plays a soundboard sound in the voice channel the bot is in.
