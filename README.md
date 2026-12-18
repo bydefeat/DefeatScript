@@ -30,7 +30,7 @@ $title[Profile]$description[Hello <@$authorID>]$color[#5865F2]$addField[Coins;$g
 </picture>
 
 - **Compiled, checked ahead of time.** Every command is parsed and type-checked when the bot starts, so unknown functions, wrong argument counts and bad enum values fail with a line and column before the bot goes online. `defeat check` runs the same check in CI.
-- **Over 1100 functions** for messages, embeds, components, slash commands, members, roles, channels, threads, polls, voice, webhooks, automod, audit logs, HTTP, JSON, arrays, math, time and more. It also covers 86 gateway events.
+- **Over 1200 functions** for messages, embeds, components, slash commands, members, roles, channels, threads, polls, voice, webhooks, automod, audit logs, HTTP, JSON, arrays, math, time and more. It also covers 86 gateway events.
 - **No discord.js.** It ships its own gateway client (sharding, resume, reconnect backoff), REST client and cache. Its only dependency is `discord-api-types`. The REST client:
   - follows Discord's rate limit buckets, so routes that share one wait for each other instead of getting 429s;
   - keeps the whole bot under the global limit of 50 requests a second, interaction callbacks aside;
