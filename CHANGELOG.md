@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.3
+
+- `login()` fails at once with `No bot token: pass token, for example token: process.env.DISCORD_TOKEN, and set it in .env` when `token` is missing or blank. It used to call Discord first and fail with a bare `Discord API 401: Unauthorized`.
+
 ## 1.5.2
 
 - Fixed: command files (`.js`, `.ts`) failed to load on Windows under Node when something had set `process.versions.bun`, as test tools and simulators do. Bun is now detected from `globalThis.Bun`.

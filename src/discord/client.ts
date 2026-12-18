@@ -246,6 +246,10 @@ export class DefeatClient {
 
   private async connect(signal: AbortSignal): Promise<void> {
     const destroyed = () => new Error("The client was destroyed while logging in")
+    if (typeof this.options.token !== "string" || !this.options.token.trim())
+      throw new DefeatError(
+        "No bot token: pass token, for example token: process.env.DISCORD_TOKEN, and set it in .env",
+      )
     for (const e of this.options.extensions ?? []) {
       await e.setup?.(this)
       if (signal.aborted) {
