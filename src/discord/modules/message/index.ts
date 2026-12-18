@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer"
+import { setTimeout as sleep } from "node:timers/promises"
 import type { APIEmbed, APIMessage, APIUser } from "discord-api-types/v10"
 import {
   arg,
@@ -14,7 +15,7 @@ import {
 import { parseDuration } from "@/core/stdlib/time"
 import type { DefeatClient } from "@/discord/client"
 import { forEdit } from "@/discord/container"
-import { auditReason, contextChannel, contextMessageId, discord } from "@/discord/data"
+import { auditReason, contextChannel, contextGuild, contextMessageId, discord } from "@/discord/data"
 import { resetContainer } from "@/discord/shared/channel"
 import {
   count,
@@ -108,6 +109,54 @@ const loadSnapshot = async (ctx: Ctx, msg: Partial<APIMessage>) => {
   container.files.push(...(await fetchFiles(ctx, { attachments: msg.attachments ?? [] })))
   const stickers = (msg.sticker_items ?? []).map((s) => s.id)
   if (stickers.length) container.extra.sticker_ids = [...((container.extra.sticker_ids as string[]) ?? []), ...stickers]
+}
+
+const SEARCH_FILTERS = new Set([
+  "author_id",
+  "author_type",
+  "mentions",
+  "mentions_role_id",
+  "mention_everyone",
+  "replied_to_user_id",
+  "replied_to_message_id",
+  "channel_id",
+  "has",
+  "pinned",
+  "embed_type",
+  "embed_provider",
+  "link_hostname",
+  "attachment_filename",
+  "attachment_extension",
+  "min_id",
+  "max_id",
+  "limit",
+  "offset",
+  "slop",
+  "sort_by",
+  "sort_order",
+  "include_nsfw",
+])
+const SEARCH_TRIES = 3
+
+type Search = { messages?: APIMessage[][]; total_results?: number; retry_after?: number }
+
+const searchMessages = async (ctx: Ctx, fn: string, g: string | undefined, content: string, filters: string[] = []) => {
+  const query = new URLSearchParams(content ? { content } : {})
+  for (const f of filters) {
+    const at = f.indexOf("=")
+    const key = f.slice(0, at).trim()
+    if (!SEARCH_FILTERS.has(key))
+      throw new DefeatError(`${fn}: expected filter=value with one of ${[...SEARCH_FILTERS].join(", ")}, got "${f}"`)
+    query.append(key, f.slice(at + 1).trim())
+  }
+  const path = `/guilds/${contextGuild(ctx, fn, g)}/messages/search?${query}`
+  for (let tries = 1; ; tries++) {
+    const res = await discord(ctx).client.rest.request<Search>("GET", path)
+    if (res?.messages) return { messages: res.messages.flat(), total: res.total_results ?? 0 }
+    if (tries >= SEARCH_TRIES)
+      throw new DefeatError(`${fn}: Discord is still indexing this server's messages, try again later`)
+    await sleep(Math.min(res?.retry_after || 1, 10) * 1000, undefined, { signal: ctx.limits.signal })
+  }
 }
 
 const unicodeSets: string = "gv"
@@ -364,6 +413,30 @@ export default defineModule({
         }
         return list(users, sep)
       },
+    }),
+    defineFunction({
+      name: "$searchMessages",
+      args: [
+        arg.string(),
+        arg.string(),
+        arg.enum(Object.keys(messageProps)).optional(),
+        opt(),
+        arg.string().rest().optional(),
+      ],
+      run: async (ctx, g, content, prop, sep, filters) => {
+        const { messages } = await searchMessages(ctx, "$searchMessages", g, content, filters)
+        const bot = discord(ctx).client.user?.id
+        return list(
+          messages.map((m) => messageProps[prop ?? "id"]?.(m, sep, bot) ?? null),
+          sep,
+        )
+      },
+    }),
+    defineFunction({
+      name: "$searchMessagesCount",
+      args: [arg.string(), arg.string(), arg.string().rest().optional()],
+      run: async (ctx, g, content, filters) =>
+        (await searchMessages(ctx, "$searchMessagesCount", g, content, filters)).total,
     }),
     defineFunction({
       name: "$reply",

@@ -26,6 +26,14 @@ const sandboxed = (code: string, extra = {}) =>
   })
 
 describe("sandbox", () => {
+  test("message search stays in the script's own guild", async () => {
+    const { discord, errors } = await sandboxed("$searchMessagesCount[401;secret]")
+    discord.message("!t")
+    await waitFor(() => errors.length === 1)
+    expect(String(errors[0])).toContain("outside this script's sandbox")
+    expect(discord.requests.some((r) => r.path.includes("/messages/search"))).toBe(false)
+  })
+
   test("a script acts on its own guild and not on another", async () => {
     const { discord, errors } = await sandboxed("$ban[$guildID;5]$ban[401;5]")
     discord.message("!t")

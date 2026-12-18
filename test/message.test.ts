@@ -151,3 +151,60 @@ describe("emojis, stickers and reactions", () => {
     expect(discord.posts[0]?.body.content).toBe("👍|300|100|3|hey")
   })
 })
+
+describe("search", () => {
+  const found = (ids: string[], total = ids.length) => ({
+    total_results: total,
+    doing_deep_historical_index: false,
+    messages: ids.map((id) => [msg({ id, content: `hit ${id}` })]),
+  })
+
+  test("$searchMessages returns IDs or a property and passes filters to Discord", async () => {
+    const { discord } = await start([
+      { name: "s", code: "$searchMessages[;hello world;;, ;author_id=300;has=image;has=-link;limit=2]" },
+      { name: "c", code: "$searchMessages[400;hi;content;|]" },
+      { name: "n", code: "$searchMessagesCount[;;channel_id=200]" },
+    ])
+    const seen: URLSearchParams[] = []
+    discord.routes.set("GET /guilds/400/messages/search", (url: URL) => {
+      seen.push(url.searchParams)
+      return found(["1", "2"], 42)
+    })
+    expect((await reply(discord, "!s"))?.content).toBe("1, 2")
+    expect([...(seen[0] as URLSearchParams)]).toEqual([
+      ["content", "hello world"],
+      ["author_id", "300"],
+      ["has", "image"],
+      ["has", "-link"],
+      ["limit", "2"],
+    ])
+    expect((await reply(discord, "!c"))?.content).toBe("hit 1|hit 2")
+    expect((await reply(discord, "!n"))?.content).toBe("42")
+    expect([...(seen[2] as URLSearchParams)]).toEqual([["channel_id", "200"]])
+  })
+
+  test("$searchMessages waits for Discord's index and gives up after a few tries", async () => {
+    const { discord, errors } = await start([{ name: "s", code: "$searchMessages[;a;;,]" }])
+    let calls = 0
+    const indexing = () =>
+      Response.json(
+        { message: "Index not yet available. Try again later", code: 110000, documents_indexed: 0, retry_after: 0.01 },
+        { status: 202 },
+      )
+    discord.routes.set("GET /guilds/400/messages/search", () => (++calls === 2 ? found(["7"]) : indexing()))
+    expect((await reply(discord, "!s"))?.content).toBe("7")
+    expect(calls).toBe(2)
+    discord.message("!s")
+    await waitFor(() => errors.length === 1)
+    expect(calls).toBe(5)
+    expect(String(errors[0])).toContain("still indexing")
+  })
+
+  test("$searchMessages refuses an unknown filter", async () => {
+    const { discord, errors } = await start([{ name: "s", code: "$searchMessages[;a;;;author=1]" }])
+    discord.message("!s")
+    await waitFor(() => errors.length === 1)
+    expect(String(errors[0])).toContain("expected filter=value with one of author_id")
+    expect(discord.requests.some((r) => r.path.includes("/search"))).toBe(false)
+  })
+})
