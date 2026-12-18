@@ -2,11 +2,14 @@ import { readdir, readFile, stat } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { basename, isAbsolute, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { type CheckOptions, check, DefeatError, locate, parse, Registry, stdlib } from "@/core"
+import { type CheckOptions, check, DefeatError, parse, Registry, stdlib } from "@/core"
 import type { Extension } from "@/discord/client"
+import { isCommandFile, type Position, where } from "@/discord/commands/loader"
 import type { Command } from "@/discord/commands/prefix"
 import { events } from "@/discord/events"
 import { builtinModules } from "@/discord/modules"
+
+export { type Position, where } from "@/discord/commands/loader"
 
 export const registry = () => new Registry(...stdlib, ...builtinModules)
 
@@ -19,8 +22,6 @@ export async function loadExtension(specifier: string): Promise<Extension> {
   if (typeof definitions !== "function") throw new Error(`${specifier} has no definitions() export`)
   return definitions()
 }
-
-const isCommandFile = (f: string) => /\.(m?js|ts|ds)$/.test(f) && !f.endsWith(".d.ts")
 
 export async function collect(targets: string[]): Promise<string[]> {
   const out: string[] = []
@@ -49,28 +50,6 @@ export async function load(path: string): Promise<Loaded> {
   const mod = (await import(pathToFileURL(path).href)) as { default?: Command | Command[] }
   if (!mod.default) throw new Error("expected a default export with a command or an array of commands")
   return { path, text, commands: [mod.default].flat() }
-}
-
-export interface Position {
-  line: number
-  col: number
-  exact: boolean
-}
-
-const json = (s: string) => JSON.stringify(s).slice(1, -1)
-const QUOTES: [string, (s: string) => string][] = [
-  ['"', json],
-  ["'", (s) => json(s).replaceAll('\\"', '"').replaceAll("'", "\\'")],
-  ["`", (s) => s.replace(/[\\`]|\$\{/g, "\\$&")],
-]
-
-export const where = (text: string, code: string, offset: number): Position => {
-  for (const [q, esc] of QUOTES) {
-    const at = text.indexOf(q + esc(code) + q)
-    if (at !== -1) return { ...locate(text, at + 1 + esc(code.slice(0, offset)).length), exact: true }
-  }
-  const base = text.indexOf(code)
-  return base === -1 ? { ...locate(code, offset), exact: false } : { ...locate(text, base + offset), exact: true }
 }
 
 export interface Diagnostic extends Position {

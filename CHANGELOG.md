@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `defeat dev [entry]` runs the bot for development. Changed command files (`.ds`, `.js`, `.ts`) in the `commands` folder reload in place without reconnecting the gateway; any other `.js`, `.ts`, `.json` or `.env` change restarts the process. The entry defaults to `main` in `package.json`, else `index.ts`, `index.js`, `src/index.ts` or `src/index.js`. `node_modules`, `dist` and hidden folders are not watched.
+- The new `watch` client option (or `DEFEAT_WATCH=1`) reloads a command file of the `commands` folder when it changes, prints one line per reload, and adds and removes commands as files appear and go. A file that fails to load or compile prints `file:line:col message` and keeps its previous commands.
+- `replaceFileCommands(commands, path)` replaces only the commands of one file. `loadCommandFile(path)` loads one command file.
+
 ## 1.5.3
 
 - `login()` fails at once with `No bot token: pass token, for example token: process.env.DISCORD_TOKEN, and set it in .env` when `token` is missing or blank. It used to call Discord first and fail with a bare `Discord API 401: Unauthorized`.

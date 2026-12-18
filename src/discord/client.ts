@@ -1,3 +1,4 @@
+import type { FSWatcher } from "node:fs"
 import type {
   APIChannel,
   APIGuild,
@@ -29,6 +30,7 @@ import {
 import { Cache } from "@/discord/cache"
 import { loadCommands } from "@/discord/commands/loader"
 import { type Command, type CompiledCommand, matchPrefix, splitCommand } from "@/discord/commands/prefix"
+import { watchCommands } from "@/discord/commands/watch"
 import { Container } from "@/discord/container"
 import type { DiscordData } from "@/discord/data"
 import { type EventName, eventByDispatch, events, Intents } from "@/discord/events"
@@ -50,7 +52,7 @@ import {
 } from "@/discord/sandbox"
 import { startSchedules, stopSchedules } from "@/discord/schedule"
 import { trackInvites } from "@/discord/shared/invite"
-import { createTracer, type Tracer, type TraceSettings } from "@/discord/trace"
+import { createTracer, readEnv, type Tracer, type TraceSettings } from "@/discord/trace"
 import { snowflakeTime } from "@/discord/views"
 import { destroyVoice } from "@/discord/voice"
 import { memoryStore, type Store } from "@/store"
@@ -121,6 +123,7 @@ export interface ClientOptions {
   onRateLimit?: (info: RateLimitInfo) => void
   loginTimeout?: number
   trace?: boolean | TraceSettings
+  watch?: boolean
 }
 
 export class DefeatClient {
@@ -147,6 +150,7 @@ export class DefeatClient {
   readonly options: ClientOptions
   readonly gateways: Gateway[] = []
   private readonly tracer?: Tracer
+  private watcher?: FSWatcher
 
   constructor(options: ClientOptions) {
     this.options = options
@@ -210,9 +214,9 @@ export class DefeatClient {
     return this
   }
 
-  replaceFileCommands(commands: Command[]): void {
+  replaceFileCommands(commands: Command[], path?: string): void {
     const compiled = this.compileCommands(commands)
-    const kept = this.commands.filter((x) => !x.command.path)
+    const kept = this.commands.filter((x) => (path === undefined ? !x.command.path : x.command.path !== path))
     this.commands.splice(0, this.commands.length, ...kept, ...compiled)
   }
 
@@ -258,7 +262,13 @@ export class DefeatClient {
       }
       this.started.push(e)
     }
-    if (typeof this.options.commands === "string") this.replaceFileCommands(await loadCommands(this.options.commands))
+    if (typeof this.options.commands === "string") {
+      this.replaceFileCommands(await loadCommands(this.options.commands))
+      if (this.options.watch ?? readEnv("DEFEAT_WATCH") === "1") {
+        this.watcher?.close()
+        this.watcher = watchCommands(this, this.options.commands)
+      }
+    }
     const gateway = await this.rest.request<{
       url: string
       shards?: number
@@ -436,6 +446,8 @@ export class DefeatClient {
         this.report(error)
       }
     this.loggingIn = undefined
+    this.watcher?.close()
+    this.watcher = undefined
     for (const g of this.gateways.splice(0)) g.destroy()
     stopSchedules(this)
     for (const t of this.timers) clearTimeout(t)
