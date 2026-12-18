@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `$bulkBan[guildID;deleteSeconds?;reason?;userID;...]` bans many users at once through Discord's bulk ban, 200 per request, and returns how many were banned.
+- `$sendSoundboardSound[channelID;soundID;sourceGuildID?]` plays a soundboard sound in the voice channel the bot is in.
+- `$guildOnboarding[guildID?]` and `$guildWelcomeScreen[guildID?]` return the guild's onboarding and welcome screen as JSON; `$editGuildOnboarding[guildID;json;reason?]` and `$editGuildWelcomeScreen[guildID;json;reason?]` change them with Discord's own fields.
+- `$createInvite` takes role IDs after the reason; members who join through the invite get those roles. `$createTargetedInvite[channelID;maxUses?;maxAge?;reason?;userID;...]` makes an invite only the given users can accept.
+- Monetization: `$getSKUs[property?;separator?]` lists the app's SKUs, `$getSKUSubscriptions[skuID;userID?;property?;separator?]` and `$getSKUSubscription[skuID;subscriptionID;property?]` read subscriptions, `$createTestEntitlement[skuID;ownerID;Guild|User?]` and `$deleteTestEntitlement[entitlementID]` manage test entitlements. They act on the whole app, so they are `admin` and refused under `sandbox`.
+
 ## 1.5.3
 
 - `login()` fails at once with `No bot token: pass token, for example token: process.env.DISCORD_TOKEN, and set it in .env` when `token` is missing or blank. It used to call Discord first and fail with a bare `Discord API 401: Unauthorized`.

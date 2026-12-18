@@ -7,7 +7,7 @@ import {
   type APITemplate,
   GuildSystemChannelFlags,
 } from "discord-api-types/v10"
-import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
+import { arg, type Ctx, DefeatError, defineFunction, defineModule, type Value } from "@/core"
 import { parseDuration } from "@/core/stdlib/time"
 import { contextGuild, contextUser, discord, eventGuild } from "@/discord/data"
 import { failed } from "@/discord/failures"
@@ -195,6 +195,27 @@ const setEnum = (name: string, field: string, enumName: string, map: (v: string)
     args: [arg.string(), arg.enum(values(enumName)).optional(), arg.string().optional()],
     run: (ctx, id, v, reason) =>
       ok(request(ctx, "PATCH", `/guilds/${contextGuild(ctx, name, id)}`, { [field]: v ? map(v) : null }, reason)),
+  })
+
+const readSettings = (name: string, path: string) =>
+  defineFunction({
+    name,
+    brackets: false,
+    args: [arg.string().optional()],
+    run: async (ctx, id) =>
+      plain((await request(ctx, "GET", `/guilds/${contextGuild(ctx, name, id)}/${path}`).catch(failed(null))) ?? null),
+  })
+
+const editSettings = (name: string, method: string, path: string) =>
+  defineFunction({
+    name,
+    args: [arg.string(), arg.any(), arg.string().optional()],
+    run: (ctx, id, json, reason) => {
+      const body = typeof json === "string" ? (JSON.parse(json) as Value) : json
+      if (!body || typeof body !== "object" || Array.isArray(body))
+        throw new DefeatError(`${name}: JSON is not an object`)
+      return ok(request(ctx, method, `/guilds/${contextGuild(ctx, name, id)}/${path}`, body, reason))
+    },
   })
 
 const incident = (name: string, field: "dms_disabled_until" | "invites_disabled_until") =>
@@ -499,6 +520,10 @@ export default defineModule({
       run: async (ctx, id, prop, sep) =>
         pickAll(StageProps, (await guildOf(ctx, "$guildStageInstances", id)).stage_instances ?? [], prop, sep),
     }),
+    readSettings("$guildOnboarding", "onboarding"),
+    readSettings("$guildWelcomeScreen", "welcome-screen"),
+    editSettings("$editGuildOnboarding", "PUT", "onboarding"),
+    editSettings("$editGuildWelcomeScreen", "PATCH", "welcome-screen"),
     defineFunction({
       name: "$getGuildPreview",
       brackets: false,

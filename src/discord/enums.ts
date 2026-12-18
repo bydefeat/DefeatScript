@@ -935,4 +935,6 @@ export const enums: Record<string, readonly string[]> = {
   ],
   WebhookType: ["Incoming", "ChannelFollower", "Application"],
   ConnectionState: ["Connecting", "Closed", "Closing", "Open"],
+  EntitlementOwnerType: ["Guild", "User"],
+  SKUProperty: ["id", "name", "slug", "type", "flags"],
 }

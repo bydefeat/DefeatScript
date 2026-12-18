@@ -141,6 +141,27 @@ const purge = async (ctx: Ctx, fn: string, id: string, amount: number, keep: (m:
   return count
 }
 
+const createInvite = async (
+  ctx: Ctx,
+  fn: string,
+  id: string,
+  maxUses: number | undefined,
+  maxAge: number | undefined,
+  reason: string | undefined,
+  extra: object,
+) => {
+  const invite = await maybe(
+    request<{ code: string }>(
+      ctx,
+      "POST",
+      `/channels/${contextChannel(ctx, fn, id)}/invites`,
+      { max_uses: maxUses || undefined, max_age: maxAge, unique: true, ...extra },
+      reason,
+    ),
+  )
+  return invite?.code
+}
+
 const stageChannel = (ctx: Ctx, id: string) => {
   for (const g of discord(ctx).client.cache.guilds.values()) {
     const found = (g as { stage_instances?: { id: string; channel_id: string }[] }).stage_instances?.find(
@@ -374,19 +395,27 @@ export default [
   }),
   defineFunction({
     name: "$createInvite",
-    args: [arg.string(), arg.number().optional(), arg.number().optional(), arg.string().optional()],
-    run: async (ctx, id, maxUses, maxAge, reason) => {
-      const invite = await maybe(
-        request<{ code: string }>(
-          ctx,
-          "POST",
-          `/channels/${contextChannel(ctx, "$createInvite", id)}/invites`,
-          { max_uses: maxUses || undefined, max_age: maxAge, unique: true },
-          reason,
-        ),
-      )
-      return invite?.code
-    },
+    args: [
+      arg.string(),
+      arg.number().optional(),
+      arg.number().optional(),
+      arg.string().optional(),
+      arg.string().rest(),
+    ],
+    run: (ctx, id, maxUses, maxAge, reason, roles) =>
+      createInvite(ctx, "$createInvite", id, maxUses, maxAge, reason, { role_ids: roles.length ? roles : undefined }),
+  }),
+  defineFunction({
+    name: "$createTargetedInvite",
+    args: [
+      arg.string(),
+      arg.number().optional(),
+      arg.number().optional(),
+      arg.string().optional(),
+      arg.string().rest(),
+    ],
+    run: (ctx, id, maxUses, maxAge, reason, users) =>
+      createInvite(ctx, "$createTargetedInvite", id, maxUses, maxAge, reason, { target_user_ids: users }),
   }),
   defineFunction({
     name: "$createStageInstance",

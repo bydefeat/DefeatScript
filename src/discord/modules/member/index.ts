@@ -131,6 +131,26 @@ export default defineModule({
         ),
     }),
     defineFunction({
+      name: "$bulkBan",
+      args: [arg.string(), arg.number().optional(), arg.string().optional(), arg.string().rest()],
+      run: async (ctx, g, seconds, reason, users) => {
+        const path = `/guilds/${contextGuild(ctx, "$bulkBan", g)}/bulk-ban`
+        let count = 0
+        for (let i = 0; i < users.length; i += 200) {
+          const done = await discord(ctx)
+            .client.rest.request<{ banned_users: string[] }>(
+              "POST",
+              path,
+              { user_ids: users.slice(i, i + 200), delete_message_seconds: seconds || undefined },
+              auditReason(reason, ctx),
+            )
+            .catch(failed(undefined))
+          count += done?.banned_users.length ?? 0
+        }
+        return count
+      },
+    }),
+    defineFunction({
       name: "$unban",
       args: [arg.string(), arg.string(), arg.string().optional()],
       run: (ctx, g, user, reason) =>

@@ -1,6 +1,6 @@
 import type { APISoundboardSound } from "discord-api-types/v10"
 import { arg, type Ctx, DefeatError, defineFunction, defineModule } from "@/core"
-import { contextGuild, discord } from "@/discord/data"
+import { contextChannel, contextGuild, discord } from "@/discord/data"
 import { failed } from "@/discord/failures"
 import { enumOf, ok, parseEmoji, toDataURI } from "@/discord/shared/channel"
 import { pick, request, SoundProps } from "@/discord/shared/guild"
@@ -103,6 +103,22 @@ export default defineModule({
         const s = await fetchSound(ctx, "$getSoundboardSound", guild, id)
         return key ? prop(s, key) : plain(s)
       },
+    }),
+    defineFunction({
+      name: "$sendSoundboardSound",
+      args: [arg.string(), arg.string(), arg.string().optional()],
+      run: (ctx, channel, id, source) =>
+        ok(
+          request(
+            ctx,
+            "POST",
+            `/channels/${contextChannel(ctx, "$sendSoundboardSound", channel)}/send-soundboard-sound`,
+            {
+              sound_id: id,
+              source_guild_id: source || undefined,
+            },
+          ),
+        ),
     }),
     getter("$soundAvailable", "available"),
     getter("$soundCreatedAt", "timestamp"),
