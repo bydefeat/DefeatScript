@@ -7,6 +7,9 @@
 - `$guildOnboarding[guildID?]` and `$guildWelcomeScreen[guildID?]` return the guild's onboarding and welcome screen as JSON; `$editGuildOnboarding[guildID;json;reason?]` and `$editGuildWelcomeScreen[guildID;json;reason?]` change them with Discord's own fields.
 - `$createInvite` takes role IDs after the reason; members who join through the invite get those roles. `$createTargetedInvite[channelID;maxUses?;maxAge?;reason?;userID;...]` makes an invite only the given users can accept.
 - Monetization: `$getSKUs[property?;separator?]` lists the app's SKUs, `$getSKUSubscriptions[skuID;userID?;property?;separator?]` and `$getSKUSubscription[skuID;subscriptionID;property?]` read subscriptions, `$createTestEntitlement[skuID;ownerID;Guild|User?]` and `$deleteTestEntitlement[entitlementID]` manage test entitlements. They act on the whole app, so they are `admin` and refused under `sandbox`.
+- Translated replies: the new `locales` client option takes a folder of `<language>.json` files or an object of languages, and `defaultLocale` (`"en"` by default) names the fallback. `$t[key;name=value;...]` looks a key up by dot path (`shop.items`), fills `{name}` placeholders, and picks a plural form (`one`, `other`, also `zero` for 0, as `Intl.PluralRules` names them) from `count=`. It tries the guild's language set with `$setGuildLanguage`, then the interaction user's locale, the guild's locale, then `defaultLocale`; `vi-VN` matches `vi.json`. A key found in no language gives back the key.
+- `$setGuildLanguage[lang?;guildID?]` keeps a guild's language in the store (empty resets it, a language that is not loaded fails), `$guildLanguage[guildID?]` gives the language `$t` uses, `$languages[separator?]` lists the loaded ones. Under `sandbox` each guild sets only its own language.
+- `loadLocales(folder)` and the `Locales`/`Messages` types are exported.
 
 ## 1.5.3
 

@@ -24,6 +24,7 @@ export { type EventName, eventByDispatch, events, Intents } from "@/discord/even
 export { failed, lastFailure, ok, recordFailure } from "@/discord/failures"
 export { Gateway, type GatewayOptions } from "@/discord/gateway"
 export { checkMessage, LIMITS } from "@/discord/limits"
+export { type Locales, loadLocales, type Messages } from "@/discord/locales"
 export { builtinModules } from "@/discord/modules"
 export { defaultTenantLimits, type QuotaKind, Quotas, type TenantLimits } from "@/discord/quota"
 export { DiscordAPIError, type RateLimitInfo, Rest } from "@/discord/rest"
