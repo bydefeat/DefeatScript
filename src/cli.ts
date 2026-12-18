@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises"
 import { relative } from "node:path"
 import process from "node:process"
 import { checkFiles } from "@/cli/check"
+import { dev } from "@/cli/dev"
 import { docs } from "@/cli/docs"
 import { migrateFiles } from "@/cli/migrate"
 import { studio } from "@/cli/studio"
@@ -18,6 +19,8 @@ const USAGE = `Usage:
   defeat trace [file] [--last] [--command <name>]
     (prints traced runs as trees, file defaults to ${traceFiles.path})
   defeat studio [--port <n>] [--no-open]
+  defeat dev [entry]
+    (runs the bot, reloads command files in place and restarts on other changes)
   defeat --version
   defeat --help`
 
@@ -90,6 +93,8 @@ const main = async () => {
       console.error(`defeat: no trace file at ${file}; turn tracing on with DEFEAT_TRACE=* or the trace client option`)
       process.exitCode = 1
     } else console.log(report || `No traced runs${only ? ` of ${only}` : ""} in ${file}`)
+  } else if (command === "dev") {
+    if (!dev({ cwd: process.cwd(), entry: positional[0] })) process.exitCode = 1
   } else if (command === "studio") {
     if (port !== undefined && !(Number.isInteger(port) && port >= 0 && port < 65536))
       throw new Error("--port needs a port number")

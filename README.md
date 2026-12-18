@@ -289,6 +289,7 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 | `onRateLimit` | none | Told of every rate limit Discord answers with (429): route, bucket, wait, scope. |
 | `loginTimeout` | `120000` | Milliseconds `login()` waits for every shard's READY (plus 5 s per extra start wave) before it gives up and disconnects. |
 | `trace` | off | `true` or `{ commands?, file?, console?, sink? }`: record every function call of the chosen commands, see [Tracing](#tracing). |
+| `watch` | off (`DEFEAT_WATCH=1` turns it on) | With `commands` set to a folder: reload a command file in place when it changes, without reconnecting. A file that fails to compile keeps its previous commands. |
 
 ## Tracing
 
@@ -397,9 +398,12 @@ defeat migrate <dir|files...> [--write]           # fix function name case and o
 defeat docs [--out file]                          # every function, event and enum as JSON
 defeat trace [file] [--last] [--command <name>]   # print traced runs as trees (file: .defeat/trace.jsonl)
 defeat studio [--port <n>] [--no-open]            # open DefeatStudio for this project (port 4747)
+defeat dev [entry]                                # run the bot, reload command files in place, restart on other changes
 defeat --version                                  # the installed version
 defeat --help                                     # this list
 ```
+
+`defeat dev` runs the entry file (default: `main` in `package.json`, else `index.ts`, `index.js`, `src/index.ts` or `src/index.js`) with `DEFEAT_WATCH=1`. Changed `.ds`, `.js` and `.ts` files in the `commands` folder reload in place and keep the gateway session; each reload prints one line, and a file that fails to compile prints `file:line:col message` and keeps its previous version. Any other `.js`, `.ts`, `.json` or `.env` change restarts the process. `node_modules`, `dist` and hidden folders are not watched.
 
 `defeat studio` starts [DefeatStudio](https://www.npmjs.com/package/@bydefeat/defeat.studio) from the project that uses DefeatScript (the nearest `package.json` listing `@bydefeat/defeatscript` above the working directory). Install it first with `npm i -D @bydefeat/defeat.studio`.
 

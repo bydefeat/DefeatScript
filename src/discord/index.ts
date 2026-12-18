@@ -7,7 +7,7 @@ export {
   type Extension,
   type VoiceGuard,
 } from "@/discord/client"
-export { loadCommands } from "@/discord/commands/loader"
+export { loadCommandFile, loadCommands } from "@/discord/commands/loader"
 export type { Command } from "@/discord/commands/prefix"
 export { Container, type FileUpload } from "@/discord/container"
 export {

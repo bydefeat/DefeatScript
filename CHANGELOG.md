@@ -10,6 +10,9 @@
 - Translated replies: the new `locales` client option takes a folder of `<language>.json` files or an object of languages, and `defaultLocale` (`"en"` by default) names the fallback. `$t[key;name=value;...]` looks a key up by dot path (`shop.items`), fills `{name}` placeholders, and picks a plural form (`one`, `other`, also `zero` for 0, as `Intl.PluralRules` names them) from `count=`. It tries the guild's language set with `$setGuildLanguage`, then the interaction user's locale, the guild's locale, then `defaultLocale`; `vi-VN` matches `vi.json`. A key found in no language gives back the key.
 - `$setGuildLanguage[lang?;guildID?]` keeps a guild's language in the store (empty resets it, a language that is not loaded fails), `$guildLanguage[guildID?]` gives the language `$t` uses, `$languages[separator?]` lists the loaded ones. Under `sandbox` each guild sets only its own language.
 - `loadLocales(folder)` and the `Locales`/`Messages` types are exported.
+- `defeat dev [entry]` runs the bot for development. Changed command files (`.ds`, `.js`, `.ts`) in the `commands` folder reload in place without reconnecting the gateway; any other `.js`, `.ts`, `.json` or `.env` change restarts the process. The entry defaults to `main` in `package.json`, else `index.ts`, `index.js`, `src/index.ts` or `src/index.js`. `node_modules`, `dist` and hidden folders are not watched.
+- The new `watch` client option (or `DEFEAT_WATCH=1`) reloads a command file of the `commands` folder when it changes, prints one line per reload, and adds and removes commands as files appear and go. A file that fails to load or compile prints `file:line:col message` and keeps its previous commands.
+- `replaceFileCommands(commands, path)` replaces only the commands of one file. `loadCommandFile(path)` loads one command file.
 
 ## 1.5.3
 

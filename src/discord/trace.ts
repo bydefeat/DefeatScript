@@ -62,7 +62,7 @@ export interface Tracer {
 
 const ALL = new Set(["*", "1", "true"])
 
-const readEnv = (name: string): string | undefined => {
+export const readEnv = (name: string): string | undefined => {
   try {
     return process.env[name]?.trim()
   } catch {
