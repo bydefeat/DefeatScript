@@ -35,6 +35,7 @@ import { type EventName, eventByDispatch, events, Intents } from "@/discord/even
 import { withRun } from "@/discord/failures"
 import { Gateway } from "@/discord/gateway"
 import { handleInteraction, notify, stopWaiting, syncCommands } from "@/discord/interactions"
+import { type Locales, loadLocales } from "@/discord/locales"
 import { builtinModules } from "@/discord/modules"
 import { Quotas, type TenantLimits } from "@/discord/quota"
 import { type RateLimitInfo, Rest } from "@/discord/rest"
@@ -121,6 +122,8 @@ export interface ClientOptions {
   onRateLimit?: (info: RateLimitInfo) => void
   loginTimeout?: number
   trace?: boolean | TraceSettings
+  locales?: string | Locales
+  defaultLocale?: string
 }
 
 export class DefeatClient {
@@ -128,6 +131,7 @@ export class DefeatClient {
   readonly rest: Rest
   readonly quotas: Quotas
   readonly baseStore: Store
+  readonly locales: Locales
   private readonly tenantStores = new Map<string, Store>()
   readonly cache = new Cache()
   readonly commands: CompiledCommand[] = []
@@ -150,6 +154,7 @@ export class DefeatClient {
 
   constructor(options: ClientOptions) {
     this.options = options
+    this.locales = loadLocales(options.locales)
     this.tracer = createTracer(options.trace)
     const extensions = options.extensions ?? []
     const registry = new Registry(...stdlib, ...builtinModules)

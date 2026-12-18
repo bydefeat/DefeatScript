@@ -12,6 +12,7 @@ import entitlement from "@/discord/modules/entitlement"
 import event from "@/discord/modules/event"
 import extra from "@/discord/modules/extra"
 import guild from "@/discord/modules/guild"
+import i18n from "@/discord/modules/i18n"
 import interaction from "@/discord/modules/interaction"
 import invite from "@/discord/modules/invite"
 import limiter from "@/discord/modules/limiter"
@@ -47,6 +48,7 @@ export const builtinModules = [
   event,
   extra,
   guild,
+  i18n,
   interaction,
   invite,
   limiter,

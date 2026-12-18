@@ -269,6 +269,8 @@ Any object with `get`, `set(key, value, ttl?)`, `delete` and `list(prefix)` can 
 | `commands` | none | An array of commands or a folder. |
 | `applicationCommands` | none | Folder of slash commands. |
 | `functions` | none | Custom functions or modules. |
+| `locales` | none | A folder of `<language>.json` files (`locales/en.json`, `locales/vi.json`) or an object `{ en: {...}, vi: {...} }` of messages for `$t`. |
+| `defaultLocale` | `"en"` | The language `$t` falls back to. |
 | `extensions` | none | Extensions. |
 | `store` | `memoryStore()` | Where variables and cooldowns are kept. |
 | `allowUnsafe` | `false` | Allow `unsafe` functions: files, processes, `$exec`, `$eval` of JavaScript. |

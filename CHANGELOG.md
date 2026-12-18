@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Translated replies: the new `locales` client option takes a folder of `<language>.json` files or an object of languages, and `defaultLocale` (`"en"` by default) names the fallback. `$t[key;name=value;...]` looks a key up by dot path (`shop.items`), fills `{name}` placeholders, and picks a plural form (`one`, `other`, also `zero` for 0, as `Intl.PluralRules` names them) from `count=`. It tries the guild's language set with `$setGuildLanguage`, then the interaction user's locale, the guild's locale, then `defaultLocale`; `vi-VN` matches `vi.json`. A key found in no language gives back the key.
+- `$setGuildLanguage[lang?;guildID?]` keeps a guild's language in the store (empty resets it, a language that is not loaded fails), `$guildLanguage[guildID?]` gives the language `$t` uses, `$languages[separator?]` lists the loaded ones. Under `sandbox` each guild sets only its own language.
+- `loadLocales(folder)` and the `Locales`/`Messages` types are exported.
+
 ## 1.5.3
 
 - `login()` fails at once with `No bot token: pass token, for example token: process.env.DISCORD_TOKEN, and set it in .env` when `token` is missing or blank. It used to call Discord first and fail with a bare `Discord API 401: Unauthorized`.
