@@ -1,9 +1,5 @@
 # Changelog
 
-## 1.6.1
-
-- Tests: the `defeat studio` command line test runs Bun with `--no-install`, so Bun no longer downloads DefeatStudio from npm into an empty folder on CI.
-
 ## 1.6.0
 
 - `$bulkBan[guildID;deleteSeconds?;reason?;userID;...]` bans many users at once through Discord's bulk ban, 200 per request, and returns how many were banned.
