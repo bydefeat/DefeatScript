@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { check, parse, Registry, stdlib } from "@/core"
 import entitlement from "@/discord/modules/entitlement"
-import { reply, start } from "@/test/harness"
+import { reply, start, waitFor } from "@/test/harness"
 
 const guild = { id: "400", name: "Defeat", owner_id: "1", roles: [], channels: [{ id: "200", name: "vc", type: 2 }] }
 
@@ -58,6 +58,24 @@ describe("guild moderation and settings", () => {
     const bodies = discord.requests.filter((r) => r.path === "/channels/200/invites").map((r) => r.body)
     expect(bodies[0]).toMatchObject({ role_ids: ["500", "501"] })
     expect(bodies[1]).toMatchObject({ max_uses: 1, target_user_ids: ["7", "8"] })
+  })
+
+  test("$createInvite without role IDs compiles and runs as before 1.6.0", async () => {
+    const code = "$createInvite[200] $createInvite[200;10;3600] $createInvite[200;;;why]"
+    const { discord } = await boot(code)
+    discord.routes.set("POST /channels/200/invites", { code: "abc" })
+    expect((await reply(discord, "!t"))?.content).toBe("abc abc abc")
+    const bodies = discord.requests.filter((r) => r.path === "/channels/200/invites").map((r) => r.body)
+    expect(bodies[1]).toMatchObject({ max_uses: 10, max_age: 3600 })
+    expect(bodies.every((b) => !(b as { role_ids?: unknown }).role_ids)).toBe(true)
+  })
+
+  test("$createTargetedInvite without users is an error, not an open invite", async () => {
+    const { discord, errors } = await boot("$createTargetedInvite[200;1;;;]")
+    discord.message("!t")
+    await waitFor(() => errors.length === 1)
+    expect(String(errors[0])).toContain("needs at least one user ID")
+    expect(discord.requests.some((r) => r.path === "/channels/200/invites")).toBe(false)
   })
 })
 

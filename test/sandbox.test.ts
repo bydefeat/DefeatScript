@@ -57,6 +57,24 @@ describe("sandbox", () => {
     expect(String(errors[0])).toContain("Guild 401")
   })
 
+  test("soundboard sounds come only from the script's own guild", async () => {
+    const { discord, errors } = await sandboxed("$sendSoundboardSound[200;7;400]$sendSoundboardSound[200;7;401]")
+    discord.routes.set("POST /channels/200/send-soundboard-sound", null)
+    discord.message("!t")
+    await waitFor(() => errors.length === 1)
+    expect(String(errors[0])).toContain("Guild 401")
+    const sent = discord.requests.filter((r) => r.path.endsWith("/send-soundboard-sound"))
+    expect(sent.map((r) => r.body)).toEqual([{ sound_id: "7", source_guild_id: "400" }])
+    const client = new DefeatClient({ token: "t", sandbox: true })
+    client.cache.raw.channels.set("200", { id: "200", type: 0, guild_id: "400" } as never)
+    const body = (source: string) => ({ sound_id: "7", source_guild_id: source })
+    const send = (source: string) =>
+      checkRequest(client, { guild: "400" }, "POST", "/channels/200/send-soundboard-sound", body(source))
+    await send("400")
+    await expect(send("401")).rejects.toThrow("Guild 401")
+    client.destroy()
+  })
+
   test("each guild has its own variables, global ones included", async () => {
     const { discord, client } = await sandboxed("$setGlobalVar[coins;5]$setUserVar[xp;9]ok")
     discord.message("!t")

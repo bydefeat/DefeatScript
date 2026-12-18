@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.1
+
+- Fixed: `$createInvite` calls without role IDs (`$createInvite[channelID;maxUses?;maxAge?;reason?]`) compile again; 1.6.0 made the role IDs required by mistake.
+- Fixed: `defeat dev` no longer starts two bots when a file changes again while the old bot is still shutting down; it restarts once when the old process exits.
+- Fixed: renaming, moving or deleting a folder inside the commands folder while watching now drops the old commands and loads the ones at the new path.
+- Fixed: locale files named with an underscore (`en_US.json`) match Discord's locales (`en-US`), and plural forms no longer throw for locale names `Intl.PluralRules` does not accept.
+- Fixed: under `sandbox`, `$sendSoundboardSound` refuses a `sourceGuildID` of another server instead of playing that server's sounds.
+- Fixed: `$createTargetedInvite` without any user ID is an error instead of sending an empty user list.
+
 ## 1.7.0
 
 - `$searchMessages[guildID?;content?;property?;separator?;filter=value;...]` searches a server's messages through Discord's message search and returns the ID (or another `$getMessage` property) of each match; `$searchMessagesCount[guildID?;content?;filter=value;...]` returns the total number of matches. Filters use Discord's names (`author_id`, `channel_id`, `mentions`, `has`, `pinned`, `min_id`, `max_id`, `limit`, `offset`, `sort_by`, `sort_order`, `include_nsfw`...), repeat a filter for several values, and an unknown filter is an error. While Discord is still indexing the server it waits for `retry_after` and tries up to 3 times, then fails with `Discord is still indexing this server's messages`. The bot needs Read Message History; under `sandbox` a script searches only its own server.

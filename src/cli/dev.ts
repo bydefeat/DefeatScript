@@ -49,12 +49,18 @@ export function dev(options: { cwd: string; entry?: string }): boolean {
       if (child === proc) console.log(`defeat: ${entry} exited (${signal ?? code}), waiting for changes`)
     })
   }
+  let stopping = false
   const restart = (path: string) => {
     console.log(`defeat: ${relative(cwd, path)} changed, restarting`)
+    if (stopping) return
     const old = child
     child = undefined
     if (!old || old.exitCode !== null || old.signalCode !== null) return start()
-    old.once("exit", start)
+    stopping = true
+    old.once("exit", () => {
+      stopping = false
+      start()
+    })
     old.kill()
   }
   let timer: ReturnType<typeof setTimeout> | undefined

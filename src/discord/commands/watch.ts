@@ -1,6 +1,6 @@
 import { existsSync, type FSWatcher, watch } from "node:fs"
-import { readFile } from "node:fs/promises"
-import { relative, resolve } from "node:path"
+import { readdir, readFile } from "node:fs/promises"
+import { relative, resolve, sep } from "node:path"
 import process from "node:process"
 import { compile, DefeatError } from "@/core"
 import type { DefeatClient } from "@/discord/client"
@@ -44,20 +44,35 @@ export function watchCommands(client: DefeatClient, dir: string): FSWatcher {
   const changed = new Set<string>()
   let queue = Promise.resolve()
   let timer: ReturnType<typeof setTimeout> | undefined
+  const root = resolve(dir)
+  let rescan = false
   const flush = async () => {
+    if (rescan) {
+      rescan = false
+      const files = new Set(
+        (await readdir(dir, { recursive: true }).catch(() => [])).filter(isCommandFile).map((f) => resolve(dir, f)),
+      )
+      const loaded = new Set(
+        client.commands.map((c) => c.command.path).filter((p): p is string => !!p?.startsWith(root + sep)),
+      )
+      for (const path of loaded) if (!files.has(path)) changed.add(path)
+      for (const path of files) if (!loaded.has(path)) changed.add(path)
+    }
     const paths = [...changed]
     changed.clear()
     for (const path of paths) await reloadFile(client, path)
   }
   const watcher = watch(dir, { recursive: true }, (_event, file) => {
-    if (!file || ignored(file) || !isCommandFile(file)) return
-    changed.add(resolve(dir, file))
+    if (!file || ignored(file)) return
+    const path = resolve(dir, file)
+    if (isCommandFile(file) && existsSync(path)) changed.add(path)
+    else rescan = true
     clearTimeout(timer)
     timer = setTimeout(() => {
       queue = queue.then(flush)
     }, 100)
   })
   watcher.on("close", () => clearTimeout(timer))
-  process.send?.({ defeatWatch: resolve(dir) })
+  process.send?.({ defeatWatch: root })
   return watcher
 }

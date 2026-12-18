@@ -90,6 +90,21 @@ test("guild languages are kept apart under sandbox", async () => {
   expect(await client.baseStore.get("lang:400")).toBeUndefined()
 })
 
+test("locale files named with an underscore match Discord's locales and pick plural forms", async () => {
+  const underscored = {
+    en_US: { items: { one: "{count} item", other: "{count} items" } },
+    xx_YY_ZZ_99: { n: { other: "{count}" } },
+  }
+  const { discord } = await start(
+    [{ name: "t", code: "$t[items;count=1] $t[items;count=2] $setGuildLanguage[xx_YY_ZZ_99]$t[n;count=1]" }],
+    {
+      locales: underscored,
+      defaultLocale: "en-US",
+    },
+  )
+  expect((await reply(discord, "!t"))?.content).toBe("1 item 2 items 1")
+})
+
 test("locales load from a folder of JSON files", () => {
   const dir = mkdtempSync(join(tmpdir(), "defeat-locales-"))
   writeFileSync(join(dir, "en.json"), '{"a":{"b":"c"}}')

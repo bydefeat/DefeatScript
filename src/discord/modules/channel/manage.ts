@@ -400,9 +400,9 @@ export default [
       arg.number().optional(),
       arg.number().optional(),
       arg.string().optional(),
-      arg.string().rest(),
+      arg.string().rest().optional(),
     ],
-    run: (ctx, id, maxUses, maxAge, reason, roles) =>
+    run: (ctx, id, maxUses, maxAge, reason, roles = []) =>
       createInvite(ctx, "$createInvite", id, maxUses, maxAge, reason, { role_ids: roles.length ? roles : undefined }),
   }),
   defineFunction({
@@ -414,8 +414,11 @@ export default [
       arg.string().optional(),
       arg.string().rest(),
     ],
-    run: (ctx, id, maxUses, maxAge, reason, users) =>
-      createInvite(ctx, "$createTargetedInvite", id, maxUses, maxAge, reason, { target_user_ids: users }),
+    run: (ctx, id, maxUses, maxAge, reason, given) => {
+      const users = given.filter((u) => u !== "")
+      if (!users.length) throw new DefeatError("$createTargetedInvite needs at least one user ID")
+      return createInvite(ctx, "$createTargetedInvite", id, maxUses, maxAge, reason, { target_user_ids: users })
+    },
   }),
   defineFunction({
     name: "$createStageInstance",

@@ -19,11 +19,27 @@ export const loadLocales = (source: string | Locales | undefined): Locales => {
   return locales
 }
 
+const tag = (lang: string) => lang.replaceAll("_", "-")
+
 export const matchLocale = (locales: Locales, lang: string | undefined): string | undefined => {
   if (!lang) return undefined
   if (Object.hasOwn(locales, lang)) return lang
-  const base = lang.split("-")[0] as string
-  return Object.hasOwn(locales, base) ? base : Object.keys(locales).find((l) => l.split("-")[0] === base)
+  const want = tag(lang)
+  const base = want.split("-")[0] as string
+  const keys = Object.keys(locales)
+  return (
+    keys.find((l) => tag(l) === want) ??
+    keys.find((l) => tag(l) === base) ??
+    keys.find((l) => tag(l).split("-")[0] === base)
+  )
+}
+
+const pluralForm = (lang: string, count: number) => {
+  try {
+    return new Intl.PluralRules(tag(lang)).select(count)
+  } catch {
+    return "other"
+  }
 }
 
 const lookup = (messages: Messages | undefined, key: string): string | Messages | undefined => {
@@ -48,7 +64,7 @@ export const translate = (
     if (entry === undefined) continue
     if (typeof entry === "object") {
       const count = Number(vars.count)
-      const form = Number.isNaN(count) ? "other" : new Intl.PluralRules(lang).select(count)
+      const form = Number.isNaN(count) ? "other" : pluralForm(lang, count)
       entry = vars.count === "0" && typeof entry.zero === "string" ? entry.zero : (entry[form] ?? entry.other)
       if (typeof entry !== "string") continue
     }

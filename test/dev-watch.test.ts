@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { spawn } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
@@ -45,6 +45,26 @@ describe("watch", () => {
     } finally {
       log.mockRestore()
       error.mockRestore()
+    }
+  })
+
+  test("picks up command folders that are renamed or removed", async () => {
+    const dir = temp()
+    mkdirSync(join(dir, "admin"))
+    writeFileSync(join(dir, "admin", "kick.ds"), "kicked")
+    const log = spyOn(console, "log").mockImplementation(() => {})
+    try {
+      const { discord, client } = await start(dir, { watch: true })
+      await settle()
+      const paths = () => client.commands.map((c) => c.command.path)
+      expect(paths()).toEqual([join(dir, "admin", "kick.ds")])
+      renameSync(join(dir, "admin"), join(dir, "mod"))
+      await waitFor(() => paths().join() === join(dir, "mod", "kick.ds"))
+      expect(await reply(discord, "!kick")).toMatchObject({ content: "kicked" })
+      rmSync(join(dir, "mod"), { recursive: true })
+      await waitFor(() => paths().length === 0)
+    } finally {
+      log.mockRestore()
     }
   })
 
@@ -100,6 +120,60 @@ setTimeout(() => process.exit(), 8000)
       for (const [, pid] of out.matchAll(/started (\d+)/g))
         try {
           process.kill(Number(pid))
+        } catch {}
+      await new Promise((r) => setTimeout(r, 300))
+    }
+  }, 15000)
+
+  test("changes during a slow shutdown restart the bot once", async () => {
+    const dir = temp()
+    writeFileSync(join(dir, "bot.mjs"), `console.log("started", process.pid)\nsetTimeout(() => process.exit(), 8000)\n`)
+    writeFileSync(
+      join(dir, "slow.mjs"),
+      `import { ChildProcess } from "node:child_process"
+const kill = ChildProcess.prototype.kill
+ChildProcess.prototype.kill = function (...args) {
+  setTimeout(() => kill.apply(this, args), 600)
+  return true
+}
+`,
+    )
+    const cli = spawn(
+      process.execPath,
+      ["--preload", "./slow.mjs", join(import.meta.dir, "..", "src", "cli.ts"), "dev", "bot.mjs"],
+      {
+        cwd: dir,
+      },
+    )
+    let out = ""
+    cli.stdout.on("data", (d) => {
+      out += d
+    })
+    const pids = () => [...out.matchAll(/started (\d+)/g)].map((m) => Number(m[1]))
+    const alive = () =>
+      pids().filter((pid) => {
+        try {
+          process.kill(pid, 0)
+          return true
+        } catch {
+          return false
+        }
+      })
+    try {
+      await waitFor(() => pids().length === 1, 5000)
+      await settle()
+      writeFileSync(join(dir, "a.json"), "1")
+      await new Promise((r) => setTimeout(r, 350))
+      writeFileSync(join(dir, "b.json"), "2")
+      await waitFor(() => pids().length >= 2, 5000)
+      await new Promise((r) => setTimeout(r, 1500))
+      expect(pids().length).toBe(2)
+      expect(alive().length).toBe(1)
+    } finally {
+      cli.kill()
+      for (const pid of pids())
+        try {
+          process.kill(pid)
         } catch {}
       await new Promise((r) => setTimeout(r, 300))
     }

@@ -135,6 +135,7 @@ const bodyTargets = (body: unknown): { channels: string[]; guilds: string[] } =>
   const b = (body && typeof body === "object" ? body : {}) as {
     channel_id?: unknown
     webhook_channel_id?: unknown
+    source_guild_id?: unknown
     message_reference?: { channel_id?: unknown; guild_id?: unknown }
   }
   const str = (...xs: unknown[]) =>
@@ -143,7 +144,7 @@ const bodyTargets = (body: unknown): { channels: string[]; guilds: string[] } =>
       .filter((x): x is string => typeof x === "string" && x !== "")
   return {
     channels: str(b.channel_id, b.webhook_channel_id, b.message_reference?.channel_id),
-    guilds: str(b.message_reference?.guild_id),
+    guilds: str(b.message_reference?.guild_id, b.source_guild_id),
   }
 }
 

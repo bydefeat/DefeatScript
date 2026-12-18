@@ -115,7 +115,7 @@ export default defineModule({
             `/channels/${contextChannel(ctx, "$sendSoundboardSound", channel)}/send-soundboard-sound`,
             {
               sound_id: id,
-              source_guild_id: source || undefined,
+              source_guild_id: source ? contextGuild(ctx, "$sendSoundboardSound", source) : undefined,
             },
           ),
         ),
