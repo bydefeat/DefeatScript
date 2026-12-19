@@ -257,6 +257,8 @@ export const enums: Record<string, readonly string[]> = {
   ButtonStyle: ["Primary", "Secondary", "Success", "Danger", "Link", "Premium"],
   SeparatorSpacingSize: ["Small", "Large"],
   TextInputStyle: ["Short", "Paragraph"],
+  ThumbnailSize: ["LargeResponsive", "Large", "MediumResponsive", "Medium", "Small"],
+  MenuActionItemStyle: ["Default", "Danger", "Link"],
   Colors: [
     "Default",
     "White",

@@ -100,7 +100,8 @@ function* walk(comps: Comp[]): Generator<Comp> {
     yield c
     if (c.components) yield* walk(c.components)
     if (c.component) yield* walk([c.component])
-    if (c.accessory) yield c.accessory
+    if (c.accessory) yield* walk([c.accessory])
+    for (const sub of [c.items, c.groups]) if (Array.isArray(sub)) yield* walk(sub as Comp[])
   }
 }
 
@@ -131,7 +132,7 @@ const toRow = (ctx: Ctx, comp: Comp) => {
   } else b.row?.components?.push(comp)
 }
 
-const V2_TYPES = [9, 10, 12, 13, 14, 17]
+const V2_TYPES = [9, 10, 12, 13, 14, 17, 24, 25]
 
 const fetchMessage = (ctx: Ctx, channel: string, id: string) =>
   discord(ctx).client.rest.request<APIMessage>("GET", `/channels/${channel}/messages/${id}`)
@@ -147,7 +148,7 @@ const saveComps = async (
   components: Comp[],
 ) => {
   const flags = message.flags ?? 0
-  const isV2 = (flags & V2) !== 0 || components.some((c) => V2_TYPES.includes(c.type))
+  const isV2 = (flags & V2) !== 0 || [...walk(components)].some((c) => V2_TYPES.includes(c.type))
   const body: { components: Comp[]; flags?: number } = { components }
   if (isV2) body.flags = (flags & 4) | V2
   if (fn) checkMessage(body, fn)
@@ -176,7 +177,7 @@ const mentionDefaults = async (ctx: Ctx, ids: string[]) => {
   return ids.filter(Boolean).map((id) => ({ id, type: roles.some((r) => r.id === id) ? "role" : "user" }))
 }
 
-const INTERACTIVE = [2, 3, 5, 6, 7, 8]
+const INTERACTIVE = [2, 3, 5, 6, 7, 8, 26]
 
 const setDisabled = (list: (Comp | undefined)[], disabled: boolean, onlyButtons: boolean) => {
   for (const c of walk(list.filter((x) => x !== undefined)))
@@ -189,16 +190,19 @@ const removeById = (comps: Comp[], id: string): { parent: Comp; emptied: boolean
   for (let i = 0; i < comps.length; i++) {
     const c = comps[i] as Comp
     const list = c.components
-    if (!list) continue
-    const n = list.findIndex((x) => x.custom_id === id)
-    if (n !== -1) {
-      list.splice(n, 1)
-      const emptied = c.type === 1 && list.length === 0
-      if (emptied) comps.splice(i, 1)
-      return { parent: c, emptied }
+    if (list) {
+      const n = list.findIndex((x) => x.custom_id === id)
+      if (n !== -1) {
+        list.splice(n, 1)
+        const emptied = c.type === 1 && list.length === 0
+        if (emptied) comps.splice(i, 1)
+        return { parent: c, emptied }
+      }
     }
-    const inner = removeById(list, id)
-    if (inner) return inner
+    for (const sub of [list, c.items, c.groups]) {
+      const inner = Array.isArray(sub) ? removeById(sub as Comp[], id) : undefined
+      if (inner) return inner
+    }
   }
   return undefined
 }
@@ -446,6 +450,9 @@ const media = (url: string, description?: string, spoiler?: boolean) => {
   return item
 }
 
+const THUMBNAIL_SIZES = ["LargeResponsive", "Large", "MediumResponsive", "Medium", "Small"]
+const MENU_STYLES = ["Default", "Danger", "Link"]
+
 export default defineModule({
   name: "component",
   functions: [
@@ -530,6 +537,54 @@ export default defineModule({
     }),
     groupOption("$addCheckboxOption", 22),
     defineFunction({
+      name: "$addCollapsible",
+      args: [arg.lazy()],
+      run: (ctx, code) => {
+        const target = v2(ctx)
+        const b = build(ctx)
+        const collapsible: Comp = { type: 24, items: [] }
+        target.push(collapsible)
+        const previous = b.collapsible
+        b.collapsible = collapsible
+        return nested(code, () => {
+          b.collapsible = previous
+          b.row = undefined
+        })
+      },
+    }),
+    defineFunction({
+      name: "$addCollapsibleItem",
+      args: [arg.string(), arg.string().optional(), arg.bool().optional(), arg.lazy()],
+      run: (ctx, label, description, expanded, code) => {
+        const b = build(ctx)
+        if (!b.collapsible) throw new DefeatError("$addCollapsibleItem: use it inside $addCollapsible")
+        const item: Record<string, unknown> = { label, components: [] }
+        if (description) item.description = description
+        if (expanded) item.expanded = true
+        ;(b.collapsible.items as unknown[]).push(item)
+        const previous = b.box
+        b.box = item as Comp
+        b.row = undefined
+        return nested(code, () => {
+          b.box = previous
+          b.row = undefined
+        })
+      },
+    }),
+    defineFunction({
+      name: "$addColorPicker",
+      args: [arg.string(), arg.bool().optional(), arg.string().optional()],
+      run: (ctx, id, required, def) => {
+        const c: Comp = { type: 28, custom_id: id, required: required ?? false }
+        if (def) {
+          const color = parseColor(def)
+          if (color === undefined) throw new DefeatError(`Invalid color "${def}", use a hex color like #5865F2`)
+          c.default = color
+        }
+        labelled(ctx, c)
+      },
+    }),
+    defineFunction({
       name: "$addRadioGroup",
       args: [arg.string(), arg.bool().optional()],
       run: (ctx, id, required) => {
@@ -537,6 +592,52 @@ export default defineModule({
       },
     }),
     groupOption("$addRadioOption", 21),
+    defineFunction({
+      name: "$addOverflowMenu",
+      run: (ctx) => {
+        const b = build(ctx)
+        const menu: Comp = { type: 25, groups: [] }
+        if (b.section) b.section.accessory = menu
+        else if (b.row) b.row.components?.push(menu)
+        else return
+        discord(ctx).container.flags |= V2
+        b.menu = menu
+      },
+    }),
+    defineFunction({
+      name: "$addMenuGroup",
+      brackets: false,
+      args: [arg.string().optional()],
+      run: (ctx, label) => {
+        const group: Record<string, unknown> = { components: [] }
+        if (label) group.label = label
+        ;(build(ctx).menu?.groups as unknown[] | undefined)?.push(group)
+      },
+    }),
+    defineFunction({
+      name: "$addMenuItem",
+      args: [
+        arg.string(),
+        arg.string(),
+        arg.enum(MENU_STYLES).optional(),
+        arg.string().optional(),
+        arg.string().optional(),
+        arg.bool().optional(),
+      ],
+      run: (ctx, id, label, style, description, emo, disabled) => {
+        const groups = build(ctx).menu?.groups as { components: Comp[] }[] | undefined
+        if (!groups) return
+        if (!groups.length) groups.push({ components: [] })
+        const s = style ? MENU_STYLES.indexOf(style) + 1 : 1
+        const item: Comp = { type: 26, label, style: s }
+        if (s === 3) item.url = id
+        else item.custom_id = id
+        if (description) item.description = description
+        if (emo) item.emoji = emoji(emo)
+        if (disabled) item.disabled = true
+        groups.at(-1)?.components.push(item)
+      },
+    }),
     defineFunction({
       name: "$addFileUpload",
       args: [arg.string(), arg.number().optional(), arg.number().optional(), arg.bool().optional()],
@@ -696,10 +797,13 @@ export default defineModule({
     }),
     defineFunction({
       name: "$addThumbnail",
-      args: [arg.string(), arg.string().optional(), arg.bool().optional()],
-      run: (ctx, url, description, spoiler) => {
+      args: [arg.string(), arg.string().optional(), arg.bool().optional(), arg.enum(THUMBNAIL_SIZES).optional()],
+      run: (ctx, url, description, spoiler, size) => {
         const section = build(ctx).section
-        if (section) section.accessory = media(url, description, spoiler)
+        if (!section) return
+        const thumb = media(url, description, spoiler)
+        if (size) thumb.size = THUMBNAIL_SIZES.indexOf(size)
+        section.accessory = thumb
       },
     }),
     defineFunction({

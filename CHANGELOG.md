@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.0
+
+Discord's new components from December 17, 2026.
+
+- `$addCollapsible[code]` adds a Collapsible (Components V2), at the top level or inside `$addContainer`. Inside it, `$addCollapsibleItem[label;description?;expanded?;code]` adds an item whose code builds the components shown when it is expanded (`$addTextDisplay`, `$addSection`, `$addActionRow`, `$addMediaGallery`, `$addFile`, `$addSeparator`). 1 to 10 items, label and description up to 100 characters, an item needs at least one component.
+- `$addOverflowMenu` adds an Overflow Menu to the current action row (next to buttons) or as the accessory of `$addSection`. `$addMenuGroup[label?]` starts a group, `$addMenuItem[id;label;style?;description?;emoji?;disabled?]` adds a Menu Action Item to the last group; `style` is `Default`, `Danger` or `Link` (the ID is then the URL). At most 8 items across all groups. A click arrives like a button click with the item's custom ID, and `$isMenuItem` tells it apart.
+- `$addColorPicker[id;required?;default?]` adds a Color Picker inside `$addLabel` in a modal; `default` is a hex color. `$input[id]` returns the chosen color as `#rrggbb`, or nothing when no color was picked.
+- `$addThumbnail` takes a fourth argument, the size: `LargeResponsive` (Discord's default), `Large`, `MediumResponsive`, `Medium` or `Small`.
+- New enums `ThumbnailSize` and `MenuActionItemStyle`; `$getMessage` component types name `Collapsible`, `OverflowMenu`, `MenuActionItem` and `ColorPicker`.
+- `$disableComponents`, `$enableComponents` and `$deleteComponent` also reach components inside collapsible items and overflow menus, and the 40 component limit counts them.
+
 ## 1.7.1
 
 - Fixed: `$createInvite` calls without role IDs (`$createInvite[channelID;maxUses?;maxAge?;reason?]`) compile again; 1.6.0 made the role IDs required by mistake.

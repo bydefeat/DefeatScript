@@ -99,6 +99,10 @@ const ComponentType: Record<string, number> = {
   RadioGroup: 21,
   CheckboxGroup: 22,
   Checkbox: 23,
+  Collapsible: 24,
+  OverflowMenu: 25,
+  MenuActionItem: 26,
+  ColorPicker: 28,
 }
 
 const ButtonStyle: Record<string, number> = { Primary: 1, Secondary: 2, Success: 3, Danger: 4, Link: 5, Premium: 6 }

@@ -255,6 +255,8 @@ export default defineModule({
         if (i?.type !== 5) return
         const field = findField(i.data?.components, id)
         if (!field) return
+        if (field.type === 28)
+          return typeof field.value === "number" ? `#${field.value.toString(16).padStart(6, "0")}` : undefined
         if (field.value !== undefined) return field.value as Value
         const urls = i.data?.resolved?.attachments
         const values = (field.values ?? []).map((v) => (field.type === 19 ? (urls?.[v]?.url ?? v) : v))
@@ -293,6 +295,7 @@ export default defineModule({
     is("$isCommand", command(1)),
     is("$isContextMenu", (i) => command(2)(i) || command(3)(i)),
     is("$isMentionableSelectMenu", component(7)),
+    is("$isMenuItem", component(26)),
     is("$isMessageComponent", (i) => i.type === 3),
     is("$isMessageContextMenu", command(3)),
     is("$isModal", (i) => i.type === 5),

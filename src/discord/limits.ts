@@ -24,6 +24,10 @@ export const LIMITS = {
   choices: 25,
   choiceText: 100,
   v2Components: 40,
+  collapsibleItems: 10,
+  collapsibleText: 100,
+  menuItems: 8,
+  menuText: 100,
 } as const
 
 const len = (s: unknown) => (typeof s === "string" ? [...s].length : 0)
@@ -72,15 +76,34 @@ type Component = {
   placeholder?: string
   content?: string
   options?: { label?: string; value?: string; description?: string }[]
+  description?: string
   components?: Component[]
   accessory?: Component
+  items?: { label?: string; description?: string; components?: Component[] }[]
+  groups?: { label?: string; components?: Component[] }[]
 }
 
 const SELECTS = [3, 5, 6, 7, 8]
 
 function checkComponent(c: Component, at: string): void {
   atMost(`${at} custom ID`, c.custom_id, LIMITS.customId)
-  if (c.type === 2) atMost(`${at} label`, c.label, LIMITS.label)
+  if (c.type === 2 || c.type === 26) atMost(`${at} label`, c.label, LIMITS.label)
+  if (c.type === 26) atMost(`${at} description`, c.description, LIMITS.menuText)
+  if (c.type === 24) {
+    const items = c.items ?? []
+    if (items.length === 0) throw new DefeatError(`${at} is an empty collapsible, add an item to it`)
+    if (items.length > LIMITS.collapsibleItems) over(`${at} item list`, items.length, LIMITS.collapsibleItems)
+    items.forEach((item, i) => {
+      atMost(`${at} item ${i + 1} label`, item.label, LIMITS.collapsibleText)
+      atMost(`${at} item ${i + 1} description`, item.description, LIMITS.collapsibleText)
+      if (!item.components?.length) throw new DefeatError(`${at} item ${i + 1} is empty, add a component to it`)
+    })
+  }
+  if (c.type === 25) {
+    const n = (c.groups ?? []).reduce((total, g) => total + (g.components?.length ?? 0), 0)
+    if (n === 0) throw new DefeatError(`${at} is an empty overflow menu, add a menu item to it`)
+    if (n > LIMITS.menuItems) over(`${at} item list`, n, LIMITS.menuItems)
+  }
   atMost(`${at} placeholder`, c.placeholder, LIMITS.placeholder)
   if (c.options && c.options.length > LIMITS.options) over(`${at} option list`, c.options.length, LIMITS.options)
   c.options?.forEach((o, i) => {
@@ -97,7 +120,15 @@ function checkComponent(c: Component, at: string): void {
 }
 
 const count = (list: Component[]): number =>
-  list.reduce((n, c) => n + 1 + count(c.components ?? []) + (c.accessory ? 1 : 0), 0)
+  list.reduce(
+    (n, c) =>
+      n +
+      1 +
+      count(c.components ?? []) +
+      count(c.accessory ? [c.accessory] : []) +
+      [...(c.items ?? []), ...(c.groups ?? [])].reduce((m, x) => m + count(x.components ?? []), 0),
+    0,
+  )
 
 function checkComponents(components: Component[], v2: boolean): void {
   if (v2) {
@@ -115,7 +146,12 @@ function checkComponents(components: Component[], v2: boolean): void {
         if (kids.length > LIMITS.rowButtons) over(`action row ${at}`, kids.length, LIMITS.rowButtons)
       }
       if (c.components) walk(c.components, `${at}.`)
-      if (c.accessory) checkComponent(c.accessory, `component ${at} accessory`)
+      for (const [j, x] of [...(c.items ?? []), ...(c.groups ?? [])].entries())
+        walk(x.components ?? [], `${at}.${j + 1}.`)
+      if (c.accessory) {
+        checkComponent(c.accessory, `component ${at} accessory`)
+        for (const [j, g] of (c.accessory.groups ?? []).entries()) walk(g.components ?? [], `${at}.accessory.${j + 1}.`)
+      }
     })
   walk(components, "")
   if (v2 && text > LIMITS.v2Text) over("the text of all text displays together", text, LIMITS.v2Text)

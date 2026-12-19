@@ -73,6 +73,8 @@ export interface Build {
   section?: Comp
   label?: Comp
   gallery?: Comp
+  collapsible?: Comp
+  menu?: Comp
 }
 
 const builds = new WeakMap<Container, Build>()

@@ -220,6 +220,98 @@ describe("components", () => {
       },
     ])
   })
+
+  test("collapsibles, overflow menus and thumbnail sizes", async () => {
+    const { discord } = await start([
+      {
+        name: "news",
+        code: "$addCollapsible[$addCollapsibleItem[Patch 1.2;Fixes;true;$addTextDisplay[a]$addActionRow$addButton[x;X;Primary]]$addCollapsibleItem[Patch 1.1;;;$addTextDisplay[b]]]$addSection[$addTextDisplay[s]$addThumbnail[https://i.png;;;Small]]$addActionRow$addButton[mute;Mute;Primary]$addOverflowMenu$addMenuGroup[More]$addMenuItem[kick;Kick]$addMenuItem[ban;Ban;Danger;Bans them]$addMenuGroup$addMenuItem[https://x.y;History;Link]$disableComponents$deleteComponent[x]",
+      },
+    ])
+    const body = await reply(discord, "!news")
+    expect(body?.flags).toBe(1 << 15)
+    expect(body?.components).toEqual([
+      {
+        type: 24,
+        items: [
+          { label: "Patch 1.2", description: "Fixes", expanded: true, components: [{ type: 10, content: "a" }] },
+          { label: "Patch 1.1", components: [{ type: 10, content: "b" }] },
+        ],
+      },
+      {
+        type: 9,
+        components: [{ type: 10, content: "s" }],
+        accessory: { type: 11, media: { url: "https://i.png" }, spoiler: false, size: 4 },
+      },
+      {
+        type: 1,
+        components: [
+          { type: 2, style: 1, disabled: true, custom_id: "mute", label: "Mute" },
+          {
+            type: 25,
+            groups: [
+              {
+                label: "More",
+                components: [
+                  { type: 26, label: "Kick", style: 1, custom_id: "kick", disabled: true },
+                  { type: 26, label: "Ban", style: 2, custom_id: "ban", description: "Bans them", disabled: true },
+                ],
+              },
+              { components: [{ type: 26, label: "History", style: 3, url: "https://x.y", disabled: true }] },
+            ],
+          },
+        ],
+      },
+    ])
+  })
+
+  test("rejects an empty collapsible item, a full overflow menu and an item outside a collapsible", async () => {
+    const { discord, errors } = await start([
+      { name: "empty", code: "$addCollapsible[$addCollapsibleItem[A;;;]]" },
+      {
+        name: "full",
+        code: "$addActionRow$addOverflowMenu$addMenuItem[1;1]$addMenuItem[2;2]$addMenuItem[3;3]$addMenuItem[4;4]$addMenuItem[5;5]$addMenuItem[6;6]$addMenuItem[7;7]$addMenuItem[8;8]$addMenuItem[9;9]",
+      },
+      { name: "orphan", code: "$addCollapsibleItem[A;;;$addTextDisplay[a]]" },
+    ])
+    for (const cmd of ["!empty", "!full", "!orphan"]) discord.message(cmd)
+    await waitFor(() => errors.length >= 3)
+    const text = errors.map(String).join("\n")
+    expect(text).toContain("item 1 is empty")
+    expect(text).toContain("item list is 9 long, the limit is 8")
+    expect(text).toContain("$addCollapsibleItem: use it inside $addCollapsible")
+    expect(discord.posts).toHaveLength(0)
+  })
+
+  test("color pickers in modals", async () => {
+    const { discord } = await start([
+      {
+        type: "interactionCreate",
+        name: "open",
+        code: "$modal[form;Pick]$addLabel[Color;;$addColorPicker[c;true;#5865F2]]",
+      },
+      { type: "interactionCreate", name: "form", code: "$deferUpdate$interactionFollowUp[got $input[c]|$input[d]|]" },
+    ])
+    interact(discord, { custom_id: "open", component_type: 2 })
+    const [modal] = await callbacks(discord)
+    expect(modal?.data.components).toEqual([
+      { type: 18, label: "Color", component: { type: 28, custom_id: "c", required: true, default: 0x5865f2 } },
+    ])
+    discord.routes.set("POST /webhooks/1/tok", { id: "77" })
+    interact(
+      discord,
+      {
+        custom_id: "form",
+        components: [
+          { type: 18, component: { type: 28, custom_id: "c", value: 0x00ff7f } },
+          { type: 18, component: { type: 28, custom_id: "d", value: null } },
+        ],
+      },
+      5,
+    )
+    await waitFor(() => discord.requests.some((r) => r.path === "/webhooks/1/tok"))
+    expect(discord.requests.find((r) => r.path === "/webhooks/1/tok")?.body).toMatchObject({ content: "got #00ff7f||" })
+  })
 })
 
 describe("commands", () => {
